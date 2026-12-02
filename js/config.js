@@ -7,7 +7,7 @@ export const SUPABASE_ANON_KEY = 'sb_publishable_NWJqn4D3EZ2n5KqN2zlAJg_AWe9ST2m
 
 // Domaine technique des comptes : l'identifiant "mulder" devient
 // "mulder@fra.example.com" côté Supabase. Ne pas changer après création des comptes.
-export const EMAIL_DOMAIN = 'fra.example.com';
+export const EMAIL_DOMAIN = 'fra.gov';
 
 // Nom du système affiché sur le site
 export const SYSTEM_NAME = 'ARCHIVUM';
