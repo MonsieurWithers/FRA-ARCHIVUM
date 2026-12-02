@@ -8,7 +8,10 @@ export const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 
 export const isConfigured = !SUPABASE_URL.includes('VOTRE-PROJET');
 
-export const toEmail = (username) => `${username.trim().toLowerCase()}@${EMAIL_DOMAIN}`;
+export const toEmail = (username) => {
+  const u = username.trim().toLowerCase();
+  return u.includes('@') ? u : `${u}@${EMAIL_DOMAIN}`;
+};
 
 /** Récupère session + profil. Redirige vers la connexion si absent. */
 export async function requireProfile({ gm = false } = {}) {
@@ -95,10 +98,32 @@ export function fmtSize(b) {
   return `${b.toFixed(i ? 1 : 0)} ${u[i]}`;
 }
 
+const urlCache = new Map();
 export async function signedUrl(path, seconds = 3600) {
+  const hit = urlCache.get(path);
+  if (hit && seconds <= 3600 && hit.exp > Date.now()) return hit.url;
   const { data, error } = await sb.storage.from('fra').createSignedUrl(path, seconds);
   if (error) throw error;
+  if (seconds <= 3600) urlCache.set(path, { url: data.signedUrl, exp: Date.now() + (seconds - 300) * 1000 });
   return data.signedUrl;
+}
+
+/** Date d'un dossier : date choisie par le MJ, sinon date de mise à jour */
+export function docDate(doc) {
+  if (doc?.doc_date) {
+    const [y, m, d] = String(doc.doc_date).split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  return new Date(doc?.updated_at || Date.now());
+}
+
+export function tagChips(tags = [], clickable = false) {
+  return (tags || []).filter(Boolean).map((t) =>
+    `<span class="tagchip${clickable ? ' click' : ''}" data-tag="${esc(t)}">${esc(t)}</span>`).join('');
+}
+
+export function parseTags(str = '') {
+  return [...new Set(String(str).split(/[,;]/).map((t) => t.trim().toUpperCase()).filter(Boolean))];
 }
 
 /** Rendu d'une pièce jointe (PDF, image, vidéo, son, fichier) */

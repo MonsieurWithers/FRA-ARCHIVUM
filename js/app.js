@@ -1,15 +1,16 @@
-import { sb, requireProfile, logout, $, $$, h, esc, level, levelBadge, fmtDate, toast, setClassBanners, divisionName } from './core.js';
+import { sb, requireProfile, logout, $, $$, h, esc, level, levelBadge, fmtDate, toast, setClassBanners, divisionName, docDate, tagChips, signedUrl } from './core.js';
 import { LEVELS, DIVISIONS } from './config.js';
 import { buildSheet } from './sheet.js';
 import { setupPlayerEvents } from './events.js';
 import { bindAudioButton, sfx } from './sound.js';
 import { startShell, drawWho } from './shell.js';
+import { createGlobe, markerCard, STATUS } from './globe.js';
 
 let profile = await requireProfile();
 if (!profile) throw new Error('no profile');
 
 const view = $('#view');
-const state = { docs: [], unlocks: new Set(), messages: [], notices: [], q: '', cat: '', div: '', onlyOpen: false, openMsg: null };
+const state = { docs: [], unlocks: new Set(), messages: [], notices: [], q: '', cat: '', div: '', tag: '', onlyOpen: false, openMsg: null, markers: [], globe: null, mapSel: null };
 const SEEN_KEY = `fra-seen-${profile.id}`;
 const READ_KEY = `fra-read-${profile.id}`;
 const seen = new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'));
@@ -43,7 +44,7 @@ presence.subscribe(async (status) => {
 // ---------- Données ----------
 async function loadDocs() {
   const [{ data: docs, error }, { data: unl }] = await Promise.all([
-    sb.from('documents').select('id,code,title,category,division,clearance,locked,published,sort_order,updated_at,created_at')
+    sb.from('documents').select('id,code,title,category,division,clearance,locked,published,sort_order,updated_at,created_at,doc_date,tags')
       .eq('published', true).order('sort_order').order('code'),
     sb.from('document_unlocks').select('document_id').eq('user_id', profile.id),
   ]);
@@ -130,6 +131,7 @@ function renderIndex() {
   setNav('archives');
   setClassBanners(profile.clearance);
   const cats = [...new Set(state.docs.map((d) => d.category).filter(Boolean))].sort();
+  const allTags = [...new Set(state.docs.flatMap((d) => d.tags || []))].sort();
   view.innerHTML = `
     <div class="page-head">
       <div><div class="kicker">ARCHIVUM › Archives</div><h1>Registre des dossiers</h1></div>
@@ -145,19 +147,24 @@ function renderIndex() {
         <option value="">Toutes catégories</option>
         ${cats.map((c) => `<option ${c === state.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}
       </select>
+      <select class="input" id="tag" style="max-width:200px">
+        <option value="">Tous les mots-clés</option>
+        ${allTags.map((t) => `<option ${t === state.tag ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+      </select>
       <label class="check" style="margin:0"><input type="checkbox" id="onlyOpen" ${state.onlyOpen ? 'checked' : ''}> Accessibles uniquement</label>
     </div>
     <p class="results-count" id="count"></p>
     <div style="border:1px solid var(--line2)">
       <table class="doc-table">
-        <thead><tr><th>Référence</th><th>Objet</th><th class="hide-m">Catégorie</th><th>Classification</th><th class="hide-m">Mise à jour</th><th class="hide-m">Accès</th></tr></thead>
+        <thead><tr><th>Référence</th><th>Objet</th><th class="hide-m">Catégorie</th><th>Classification</th><th class="hide-m">Date</th><th class="hide-m">Accès</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>`;
   const drawRows = () => {
     const q = state.q.toLowerCase();
     const list = state.docs.filter((d) =>
-      (!q || `${d.code} ${d.title}`.toLowerCase().includes(q)) &&
+      (!q || `${d.code} ${d.title} ${(d.tags || []).join(' ')}`.toLowerCase().includes(q)) &&
+      (!state.tag || (d.tags || []).includes(state.tag)) &&
       (!state.cat || d.category === state.cat) &&
       (!state.div || d.division === state.div) &&
       (!state.onlyOpen || canRead(d)));
@@ -168,10 +175,10 @@ function renderIndex() {
         : (d.locked ? '<span class="tag red">Code requis</span>' : '<span class="tag red">Refusé</span>');
       return `<tr class="doc ${ok ? '' : 'denied'} ${seen.has(d.id) ? '' : 'new'}" data-id="${d.id}">
         <td class="code">${esc(d.code || '—')}</td>
-        <td class="title">${esc(d.title)}${d.division ? `<div class="dim" style="font-size:11.5px;font-weight:400">${esc(divisionName(d.division))}</div>` : ''}</td>
+        <td class="title">${esc(d.title)}${d.division ? `<div class="dim" style="font-size:11.5px;font-weight:400">${esc(divisionName(d.division))}</div>` : ''}${(d.tags || []).length ? `<div>${tagChips(d.tags, true)}</div>` : ''}</td>
         <td class="hide-m muted">${esc(d.category || '')}</td>
         <td>${levelBadge(d.clearance)}</td>
-        <td class="hide-m muted mono" style="font-size:12px">${fmtDate(d.updated_at)}</td>
+        <td class="hide-m muted mono" style="font-size:12px">${fmtDate(docDate(d))}</td>
         <td class="hide-m">${status}</td></tr>`;
     }).join('') : '<tr><td colspan="6" class="empty">Aucun enregistrement ne correspond à la recherche.</td></tr>';
     $('#count').textContent = `${list.length} enregistrement(s) sur ${state.docs.length}`;
@@ -181,7 +188,12 @@ function renderIndex() {
   $('#cat').onchange = (e) => { state.cat = e.target.value; drawRows(); };
   $('#div').onchange = (e) => { state.div = e.target.value; drawRows(); };
   $('#onlyOpen').onchange = (e) => { state.onlyOpen = e.target.checked; drawRows(); };
-  $('#rows').onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/doc/${tr.dataset.id}`; };
+  $('#tag').onchange = (e) => { state.tag = e.target.value; drawRows(); };
+  $('#rows').onclick = (e) => {
+    const chip = e.target.closest('.tagchip');
+    if (chip) { state.tag = chip.dataset.tag; $('#tag').value = state.tag; return drawRows(); }
+    const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/doc/${tr.dataset.id}`;
+  };
 }
 
 // ---------- Vue : dossier ----------
@@ -226,6 +238,54 @@ async function renderDoc(id) {
   wrap.append(buildSheet(doc, content, { viewer: profile, attachments: atts || [], derog }));
   view.append(wrap);
   window.scrollTo(0, 0);
+}
+
+// ---------- Vue : cartographie ----------
+async function loadMarkers() {
+  const { data } = await sb.from('map_markers').select('*').eq('published', true).order('event_date', { ascending: false, nullsFirst: false });
+  state.markers = data || [];
+}
+
+async function renderMap() {
+  setNav('carte');
+  setClassBanners(profile.clearance);
+  view.innerHTML = `
+    <div class="page-head"><div><div class="kicker">ARCHIVUM › Cartographie</div><h1>Cartographie des incidents</h1></div>
+      <div class="muted" style="font-size:12.5px">Faites tourner le globe à la souris · molette pour zoomer</div></div>
+    <div class="map-grid">
+      <div class="panel" style="padding:0">
+        <div id="globe" class="globe"></div>
+      </div>
+      <div>
+        <div class="panel"><h3>Incident sélectionné</h3><div id="mInfo"><div class="dim">Cliquez sur un point du globe ou dans la liste.</div></div></div>
+        <div class="panel"><h3>Incidents répertoriés</h3><div id="mList"></div>
+          <div class="legend"><span><i style="background:#8f1d1d"></i>Actif</span><span><i style="background:#1b1b1b"></i>Confiné</span><span><i style="background:#fff;border:1px solid #777"></i>Clos</span></div>
+        </div>
+      </div>
+    </div>`;
+  await loadMarkers();
+  const show = (m) => {
+    state.mapSel = m.id;
+    $('#mInfo').innerHTML = markerCard(m, { country: state.globe?.countryAt(+m.lat, +m.lon) });
+    state.globe?.select(m.id);
+    $$('#mList tr').forEach((tr) => tr.classList.toggle('on', tr.dataset.id === m.id));
+  };
+  const drawList = () => {
+    $('#mList').innerHTML = state.markers.length ? `<table class="mini-list"><tbody>${state.markers.map((m) => `
+      <tr data-id="${m.id}"><td class="code">${esc(m.code || '—')}</td><td>${esc(m.title)}</td>
+      <td style="text-align:right;font-size:11px" class="dim">${(STATUS[m.status] || STATUS.actif).label}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="dim">Aucun incident répertorié à votre niveau d\'habilitation.</div>';
+  };
+  drawList();
+  $('#mList').onclick = (e) => {
+    const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+    const m = state.markers.find((x) => x.id === tr.dataset.id);
+    if (m) { show(m); state.globe?.focus(+m.lat, +m.lon); }
+  };
+  state.globe = await createGlobe($('#globe'), { onMarkerClick: show });
+  state.globe?.setMarkers(state.markers);
+  const sel = state.markers.find((m) => m.id === state.mapSel);
+  if (sel) { show(sel); state.globe?.focus(+sel.lat, +sel.lon); }
 }
 
 // ---------- Vue : messagerie ----------
@@ -282,7 +342,7 @@ function renderProfile() {
     <div class="panel">
       <h3>Fiche agent</h3>
       <div class="dossier-card">
-        <div class="photo">PHOTOGRAPHIE<br>NON NUMÉRISÉE</div>
+        <div class="photo" id="myPhoto">PHOTOGRAPHIE<br>NON NUMÉRISÉE</div>
         <dl class="kv">
           <dt>Nom</dt><dd>${esc(profile.display_name)}</dd>
           <dt>Matricule</dt><dd class="mono">${esc(profile.username.toUpperCase())}</dd>
@@ -306,6 +366,9 @@ function renderProfile() {
         <button class="btn">Mettre à jour</button>
       </form>
     </div>`;
+  if (profile.photo_path) {
+    signedUrl(profile.photo_path).then((u) => { $('#myPhoto').innerHTML = `<img src="${u}" alt="">`; }).catch(() => {});
+  }
   $('#pwForm').onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -325,6 +388,7 @@ async function route() {
   if (m) return renderDoc(m[1]);
   if (hash.startsWith('#/archives')) return renderIndex();
   if (hash.startsWith('#/messages')) return renderMessages();
+  if (hash.startsWith('#/carte')) return renderMap();
   if (hash.startsWith('#/profil')) return renderProfile();
   return renderHome();
 }
@@ -356,6 +420,11 @@ const refresh = () => {
 
 sb.channel('fra-player-' + profile.id)
   .on('postgres_changes', { event: '*', schema: 'public', table: 'documents' }, refresh)
+  .on('postgres_changes', { event: '*', schema: 'public', table: 'map_markers' }, async () => {
+    if (!(location.hash || '').startsWith('#/carte')) return;
+    await loadMarkers();
+    state.globe?.setMarkers(state.markers);
+  })
   .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'events' }, async ({ new: ev }) => {
     if (!['transmission', 'notice'].includes(ev.type)) return;
     await loadMessages();

@@ -1,10 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { sb, requireProfile, logout, $, $$, h, esc, level, levelBadge, fmtDate, fmtSize, toast, kindFromMime, toEmail, signedUrl, setClassBanners, divisionName } from './core.js';
+import { sb, requireProfile, logout, $, $$, h, esc, level, levelBadge, fmtDate, fmtSize, toast, kindFromMime, toEmail, signedUrl, setClassBanners, divisionName, parseTags, tagChips, docDate } from './core.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, LEVELS, CATEGORIES, DIVISIONS, AFFILIATIONS, MAX_AGENTS } from './config.js';
 import { buildSheet } from './sheet.js';
 import { playEvent, HACK_PRESETS } from './events.js';
 import { bindAudioButton, sfx } from './sound.js';
 import { startShell } from './shell.js';
+import { createGlobe, markerCard, STATUS, fmtCoord } from './globe.js';
 
 const profile = await requireProfile({ gm: true });
 if (!profile) throw new Error('no profile');
@@ -214,6 +215,13 @@ async function renderEditor(id) {
             <label class="field"><span>Habilitation requise</span><select class="input" id="f_clearance">${levelOptions(doc.clearance)}</select></label>
             <label class="field"><span>Ordre d'affichage</span><input class="input" type="number" id="f_sort" value="${doc.sort_order}"></label>
           </div>
+          <div class="row">
+            <label class="field"><span>Date du dossier</span><input class="input" type="date" id="f_date" value="${esc(doc.doc_date || '')}"></label>
+            <label class="field"><span>Photo principale (agrafée au mémo)</span><select class="input" id="f_cover"></select></label>
+          </div>
+          <label class="field"><span>Mots-clés (séparés par des virgules)</span><input class="input mono" id="f_tags" list="tagList" value="${esc((doc.tags || []).join(', '))}" placeholder="ex. : ENTITÉ, CLASSE-K, CRYPTIDE, ARTEFACT"></label>
+          <datalist id="tagList">${[...new Set(state.docs.flatMap((x) => x.tags || []))].map((t) => `<option>${esc(t)}</option>`).join('')}</datalist>
+          <p class="help" style="margin-top:-6px">Date vide = date de dernière modification. La photo principale se choisit parmi les images jointes au dossier (voir « Pièces jointes » plus bas).</p>
           <label class="field"><span>Code d'accès dérogatoire (optionnel)</span><input class="input mono" id="f_password" value="${esc(secret?.password || '')}" placeholder="Laisser vide = pas de code" autocomplete="off"></label>
           <p class="help">Un code donne accès au dossier <b>quel que soit le niveau</b> de l'agent. Un dossier avec code est verrouillé pour tous tant que le code n'est pas saisi (ou qu'un accès n'est pas accordé ci-dessous).</p>
           <label class="check"><input type="checkbox" id="f_listed" ${doc.listed ? 'checked' : ''}> Visible dans l'index même sans accès (titre affiché, contenu refusé)</label>
@@ -253,12 +261,15 @@ async function renderEditor(id) {
     division: $('#f_division').value,
     clearance: +$('#f_clearance').value,
     sort_order: +$('#f_sort').value || 0,
+    doc_date: $('#f_date').value || null,
+    tags: parseTags($('#f_tags').value),
+    cover_attachment: $('#f_cover').value || null,
     listed: $('#f_listed').checked,
   });
   const drawPreview = () => {
     const d = { ...doc, ...get() };
     const p = $('#preview'); p.innerHTML = '';
-    p.append(buildSheet(d, { summary: $('#f_summary').value, body: $('#f_body').value }, { watermark: false }));
+    p.append(buildSheet(d, { summary: $('#f_summary').value, body: $('#f_body').value }, { watermark: false, attachments: atts, noAnnexes: true }));
   };
   let t; const debounced = () => { clearTimeout(t); t = setTimeout(drawPreview, 250); };
   $$('#view input, #view textarea, #view select').forEach((el) => el.addEventListener('input', debounced));
@@ -296,13 +307,20 @@ async function renderEditor(id) {
   };
 
   // --- pièces jointes ---
+  const drawCover = () => {
+    const sel = $('#f_cover'); const cur = sel.value || doc.cover_attachment || '';
+    sel.innerHTML = '<option value="">— aucune —</option>' + atts.filter((a) => a.kind === 'image')
+      .map((a) => `<option value="${a.id}" ${a.id === cur ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+  };
   const drawAtts = (list) => {
+    drawCover();
     $('#attList').innerHTML = list.map((a) => `<tr>
       <td><span class="tag">${a.kind}</span></td><td>${esc(a.name)}</td><td class="muted">${fmtSize(a.size)}</td>
       <td class="actions"><button class="btn sm" data-open="${a.id}">Voir</button><button class="btn sm danger" data-del="${a.id}">✕</button></td></tr>`).join('')
       || '<tr><td class="dim">Aucune pièce jointe.</td></tr>';
   };
   drawAtts(atts);
+  drawPreview();
   $('#attList').onclick = async (e) => {
     const o = e.target.closest('[data-open]'); const d = e.target.closest('[data-del]');
     if (o) { const a = atts.find((x) => x.id === o.dataset.open); window.open(await signedUrl(a.storage_path), '_blank'); }
@@ -594,6 +612,118 @@ async function renderMedia() {
 }
 
 // =====================================================================
+//  CARTOGRAPHIE (incidents sur le globe)
+// =====================================================================
+async function renderMapGM() {
+  setNav('carte');
+  await loadDocs();
+  const markers = await q(sb.from('map_markers').select('*').order('event_date', { ascending: false, nullsFirst: false }));
+  const docOpts = (sel) => `<option value="">— aucun —</option>` + state.docs.map((d) => `<option value="${d.id}" ${d.id === sel ? 'selected' : ''}>${esc(d.code)} — ${esc(d.title)}</option>`).join('');
+  view.innerHTML = `
+    <div class="page-head"><div><div class="kicker">Direction › Cartographie</div><h1>Incidents sur le globe</h1></div>
+      <div class="actions"><button class="btn" id="mNew">+ Nouvel incident</button></div></div>
+    <div class="map-grid">
+      <div>
+        <div class="panel" style="padding:0"><div id="globe" class="globe"></div></div>
+        <p class="help">Clique sur le globe pour placer (ou déplacer) l'incident en cours d'édition. Clique sur un point existant pour le modifier. Les points pâles sont des brouillons non publiés.</p>
+        <div class="panel"><h3>Tous les incidents (${markers.length})</h3>
+          <table class="list"><thead><tr><th>Code</th><th>Intitulé</th><th>Statut</th><th>Niveau</th><th>Date</th><th>État</th></tr></thead><tbody id="mRows">
+          ${markers.map((m) => `<tr class="click" data-id="${m.id}"><td class="mono">${esc(m.code || '—')}</td><td>${esc(m.title)}</td>
+            <td>${(STATUS[m.status] || STATUS.actif).label}</td><td>${levelBadge(m.clearance)}</td>
+            <td class="mono" style="font-size:12px">${m.event_date ? fmtDate(m.event_date + 'T12:00:00') : '—'}</td>
+            <td>${m.published ? '<span class="tag green">Publié</span>' : '<span class="tag">Brouillon</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="dim">Aucun incident. Clique sur le globe pour en placer un.</td></tr>'}
+          </tbody></table></div>
+      </div>
+      <form class="panel" id="mForm">
+        <h3 id="mFormTitle">Nouvel incident</h3>
+        <div class="row">
+          <label class="field"><span>Code</span><input class="input mono" name="code" placeholder="INC-0001"></label>
+          <label class="field"><span>Date de l'incident</span><input class="input" type="date" name="event_date"></label>
+        </div>
+        <label class="field"><span>Intitulé</span><input class="input" name="title" required placeholder="ex. : Disparitions de Point Pleasant"></label>
+        <div class="row">
+          <label class="field"><span>Latitude</span><input class="input mono" name="lat" type="number" step="0.0001" min="-90" max="90" required></label>
+          <label class="field"><span>Longitude</span><input class="input mono" name="lon" type="number" step="0.0001" min="-180" max="180" required></label>
+        </div>
+        <p class="help" id="mCountry" style="margin:-6px 0 10px"></p>
+        <div class="row">
+          <label class="field"><span>Statut</span><select class="input" name="status">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>
+          <label class="field"><span>Visible à partir du niveau</span><select class="input" name="clearance">${levelOptions(0, true)}</select></label>
+        </div>
+        <label class="field"><span>Rapport associé</span><select class="input" name="document_id">${docOpts('')}</select></label>
+        <label class="field"><span>Description courte</span><textarea class="input" name="description" style="min-height:80px;font-family:var(--sans)"></textarea></label>
+        <label class="check"><input type="checkbox" name="published"> Publié (visible par les agents)</label>
+        <label class="check"><input type="checkbox" name="notify" checked> Notifier les agents à la publication</label>
+        <div class="actions">
+          <button type="button" class="btn danger hidden" id="mDel">Supprimer</button>
+          <button class="btn primary">Enregistrer</button>
+        </div>
+        <p class="help" style="margin-bottom:0">L'accès au rapport reste soumis aux règles du dossier : un agent peut voir le point sans pouvoir lire le rapport.</p>
+      </form>
+    </div>`;
+
+  const f = $('#mForm');
+  let editing = null;
+  const fill = (m) => {
+    editing = m || null;
+    $('#mFormTitle').textContent = m ? `Modifier ${m.code || 'l\'incident'}` : 'Nouvel incident';
+    f.code.value = m?.code || ''; f.title.value = m?.title || ''; f.event_date.value = m?.event_date || '';
+    f.lat.value = m ? m.lat : ''; f.lon.value = m ? m.lon : '';
+    f.status.value = m?.status || 'actif'; f.clearance.value = m?.clearance ?? 0;
+    f.document_id.value = m?.document_id || ''; f.description.value = m?.description || '';
+    f.published.checked = !!m?.published;
+    $('#mCountry').textContent = m ? `Lieu : ${globe?.countryAt(+m.lat, +m.lon) || 'eaux internationales'}` : '';
+    $('#mDel').classList.toggle('hidden', !m);
+    $$('#mRows tr').forEach((tr) => tr.classList.toggle('on', tr.dataset.id === m?.id));
+    globe?.select(m?.id || null);
+    globe?.setTemp(m ? null : (f.lat.value !== '' ? { lat: +f.lat.value, lon: +f.lon.value } : null));
+  };
+
+  const globe = await createGlobe($('#globe'), {
+    onMarkerClick: (m) => fill(markers.find((x) => x.id === m.id)),
+    onGlobeClick: ({ lat, lon }) => {
+      f.lat.value = lat; f.lon.value = lon;
+      $('#mCountry').textContent = `Lieu : ${globe?.countryAt(lat, lon) || 'eaux internationales'}`;
+      globe?.setTemp({ lat, lon });
+      if (!f.title.value) f.title.focus();
+    },
+  });
+  globe?.setMarkers(markers);
+  fill(null);
+
+  $('#mNew').onclick = () => fill(null);
+  $('#mRows').onclick = (e) => {
+    const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+    const m = markers.find((x) => x.id === tr.dataset.id);
+    fill(m); globe?.focus(+m.lat, +m.lon);
+  };
+  ['lat', 'lon'].forEach((k) => f[k].addEventListener('change', () => {
+    if (f.lat.value !== '' && f.lon.value !== '') { globe?.setTemp({ lat: +f.lat.value, lon: +f.lon.value }); globe?.focus(+f.lat.value, +f.lon.value); }
+  }));
+
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const row = {
+      code: f.code.value.trim(), title: f.title.value.trim(), event_date: f.event_date.value || null,
+      lat: +f.lat.value, lon: +f.lon.value, status: f.status.value, clearance: +f.clearance.value,
+      document_id: f.document_id.value || null, description: f.description.value.trim(), published: f.published.checked,
+    };
+    const wasPublished = !!editing?.published;
+    if (editing) await q(sb.from('map_markers').update(row).eq('id', editing.id), 'Incident mis à jour.');
+    else await q(sb.from('map_markers').insert(row), 'Incident ajouté.');
+    if (row.published && !wasPublished && f.notify.checked) {
+      await q(sb.from('events').insert({ type: 'notice', payload: { message: `Nouvel incident répertorié en cartographie : ${row.code || row.title}` } }));
+    }
+    renderMapGM();
+  };
+  $('#mDel').onclick = async () => {
+    if (!editing || !confirm(`Supprimer l'incident « ${editing.title} » ?`)) return;
+    await q(sb.from('map_markers').delete().eq('id', editing.id), 'Incident supprimé.');
+    renderMapGM();
+  };
+}
+
+// =====================================================================
 //  AGENTS
 // =====================================================================
 // Client secondaire pour créer des comptes sans déconnecter le MJ
@@ -610,9 +740,10 @@ async function renderAgents() {
     <div class="page-head"><div><div class="kicker">Division Administrative › Ressources humaines</div><h1>Registre du personnel</h1></div>
       <div class="mono" style="font-size:13px">Comptes joueurs : <b>${nAgents} / ${MAX_AGENTS}</b></div></div>
     <div class="panel" style="padding:0">
-      <table class="list"><thead><tr><th></th><th>Nom</th><th>Identifiant</th><th>Habilitation</th><th>Affectation</th><th>Statut</th><th>Rôle</th><th>Actif</th><th></th></tr></thead>
+      <table class="list"><thead><tr><th></th><th>Photo</th><th>Nom</th><th>Identifiant</th><th>Habilitation</th><th>Affectation</th><th>Statut</th><th>Rôle</th><th>Actif</th><th></th></tr></thead>
       <tbody id="agList">${state.agents.map((a) => `<tr data-id="${a.id}">
         <td>${state.online[a.id] ? '<span class="status-dot"></span>' : '<span class="status-dot off"></span>'}</td>
+        <td><img class="agent-thumb" data-photo="${esc(a.photo_path || '')}" alt="" title="Cliquer pour changer la photo" style="cursor:pointer"></td>
         <td><input class="input" data-f="display_name" value="${esc(a.display_name)}" style="min-width:140px"></td>
         <td class="mono">${esc(a.username)}</td>
         <td><select class="input" data-f="clearance" title="Habilitation">${levelOptions(a.clearance, true)}</select></td>
@@ -622,6 +753,7 @@ async function renderAgents() {
         <td><input type="checkbox" data-f="active" ${a.active ? 'checked' : ''} ${a.id === profile.id ? 'disabled' : ''} style="accent-color:var(--gold);width:16px;height:16px"></td>
         <td class="actions"><button class="btn sm" data-pw>Mot de passe</button>${a.id === profile.id ? '' : '<button class="btn sm danger" data-del>Supprimer</button>'}</td>
       </tr>`).join('')}</tbody></table>
+      <input type="file" id="photoInput" accept="image/*" hidden>
       <datalist id="affils">${AFFILIATIONS.map((x) => `<option>${esc(x)}</option>`).join('')}</datalist>
     </div>
     <div class="panel">
@@ -653,9 +785,28 @@ async function renderAgents() {
     await q(sb.from('profiles').update({ [f]: value }).eq('id', id), 'Agent mis à jour.');
     await loadAgents();
   });
+  // Miniatures des photos
+  $$('#agList img[data-photo]').forEach((img) => {
+    if (img.dataset.photo) signedUrl(img.dataset.photo).then((u) => { img.src = u; }).catch(() => {});
+  });
+  let photoTarget = null;
+  $('#photoInput').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f || !photoTarget) return;
+    if (f.size > 10 * 1024 * 1024) return toast('Photo trop lourde (10 Mo max.).', 'error');
+    const ext = (f.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const path = `portraits/${photoTarget.id}-${Date.now()}.${ext}`;
+    const { error } = await sb.storage.from('fra').upload(path, f, { contentType: f.type || undefined });
+    if (error) return toast(error.message, 'error');
+    if (photoTarget.photo_path) await sb.storage.from('fra').remove([photoTarget.photo_path]);
+    await q(sb.from('profiles').update({ photo_path: path }).eq('id', photoTarget.id), 'Photo mise à jour.');
+    renderAgents();
+  };
+
   $('#agList').addEventListener('click', async (e) => {
     const tr = e.target.closest('tr'); if (!tr) return;
     const a = state.agents.find((x) => x.id === tr.dataset.id);
+    if (e.target.closest('img[data-photo]')) { photoTarget = a; $('#photoInput').click(); return; }
     if (e.target.closest('[data-pw]')) {
       const pw = prompt(`Nouveau mot de passe pour ${a.display_name} (6 caractères min.) :`);
       if (!pw) return;
@@ -730,6 +881,7 @@ async function route() {
     if (hash.startsWith('#/evenements')) return await renderEvents();
     if (hash.startsWith('#/mediatheque')) return await renderMedia();
     if (hash.startsWith('#/agents')) return await renderAgents();
+    if (hash.startsWith('#/carte')) return await renderMapGM();
     if (hash.startsWith('#/journal')) return await renderJournal();
     return await renderDashboard();
   } catch (err) { console.error(err); }
