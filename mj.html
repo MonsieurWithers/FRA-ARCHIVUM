@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>ARCHIVUM — Console de direction</title>
+  <link rel="icon" href="assets/favicon.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="intranet">
+  <div class="class-banner top"></div>
+
+  <header class="sysbar">
+    <a class="sb-brand" href="#/tableau">
+      <img src="assets/logo-couleur.png" alt="">
+      <span><b>ARCHIVUM</b><small>Console de direction</small></span>
+    </a>
+    <div class="spacer"></div>
+    <a class="btn sm" href="app.html" target="_blank">Vue agent ↗</a>
+    <div class="who" id="who"></div>
+    <button class="audio-btn" id="audioBtn">SON</button>
+    <button class="btn sm" id="logout">Fermer la session</button>
+  </header>
+
+  <div class="shell">
+    <aside class="side">
+      <div class="side-title">Direction</div>
+      <a href="#/tableau" data-nav="tableau"><span class="mod">01</span>Tableau de bord</a>
+      <a href="#/dossiers" data-nav="dossiers"><span class="mod">02</span>Dossiers</a>
+      <a href="#/evenements" data-nav="evenements"><span class="mod">03</span>Événements live</a>
+      <a href="#/mediatheque" data-nav="mediatheque"><span class="mod">04</span>Médiathèque</a>
+      <a href="#/agents" data-nav="agents"><span class="mod">05</span>Personnel</a>
+      <a href="#/journal" data-nav="journal"><span class="mod">06</span>Journal</a>
+      <div class="side-title" style="margin-top:18px">Agents en ligne</div>
+      <div class="online" id="online"><div class="dim">—</div></div>
+    </aside>
+    <main class="main" id="view"><div class="empty cursor">Initialisation </div></main>
+  </div>
+
+  <footer class="statusbar"><span id="sbLeft"></span><span id="sbMid"></span><span id="sbClock"></span></footer>
+  <div class="class-banner bottom"></div>
+  <script type="module" src="js/mj.js"></script>
+</body>
+</html>

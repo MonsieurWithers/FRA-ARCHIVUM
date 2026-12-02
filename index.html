@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>ARCHIVUM — Ouverture de session</title>
+  <link rel="icon" href="assets/favicon.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="logon">
+  <div class="class-banner top">NON CLASSIFIÉ // USAGE OFFICIEL UNIQUEMENT</div>
+
+  <main class="logon-screen">
+    <div class="logon-win">
+      <div class="win-title"><span>ARCHIVUM — Ouverture de session</span><span class="win-btns"><i></i><i></i></span></div>
+      <div class="logon-body">
+        <div class="logon-brand">
+          <img src="assets/logo-couleur.png" alt="Sceau de la Federal Research Agency">
+          <div>
+            <div class="logon-agency">Federal Research Agency</div>
+            <div class="logon-sys">Réseau interne FRA-NET · ARCHIVUM 4.2</div>
+          </div>
+        </div>
+
+        <form id="loginForm" autocomplete="on">
+          <div class="logon-grid">
+            <label for="u">Identifiant</label>
+            <input class="input mono" id="u" name="username" autocomplete="username" required autocapitalize="none" spellcheck="false">
+            <label for="p">Mot de passe</label>
+            <input class="input mono" id="p" name="password" type="password" autocomplete="current-password" required>
+            <label for="d">Domaine</label>
+            <select class="input" id="d" disabled><option>FRA-NET</option></select>
+          </div>
+          <div class="logon-notice" id="notice">
+            Système réservé au personnel habilité. Les sessions sont enregistrées.
+            Toute utilisation non autorisée est passible de sanctions.
+          </div>
+          <label class="check"><input type="checkbox" name="consent" required> J'ai lu et j'accepte les conditions d'utilisation.</label>
+          <div class="logon-actions">
+            <button class="btn primary" type="submit">Ouvrir la session</button>
+          </div>
+          <div class="login-msg" id="loginMsg"></div>
+        </form>
+
+        <div class="boot hidden" id="boot"></div>
+      </div>
+    </div>
+    <p class="logon-foot">© Federal Research Agency · Usage interne uniquement</p>
+  </main>
+
+  <div class="class-banner bottom">NON CLASSIFIÉ // USAGE OFFICIEL UNIQUEMENT</div>
+  <script type="module" src="js/login.js"></script>
+</body>
+</html>

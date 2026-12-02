@@ -1,0 +1,148 @@
+// Noyau partagé : client Supabase, session, utilitaires d'affichage
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, EMAIL_DOMAIN, LEVELS, DIVISIONS } from './config.js';
+
+export const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fra-archivum' },
+});
+
+export const isConfigured = !SUPABASE_URL.includes('VOTRE-PROJET');
+
+export const toEmail = (username) => `${username.trim().toLowerCase()}@${EMAIL_DOMAIN}`;
+
+/** Récupère session + profil. Redirige vers la connexion si absent. */
+export async function requireProfile({ gm = false } = {}) {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { location.href = 'index.html'; return null; }
+  const { data: profile } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+  if (!profile || !profile.active) {
+    await sb.auth.signOut();
+    location.href = 'index.html?refus=1';
+    return null;
+  }
+  if (gm && profile.role !== 'gm') { location.href = 'app.html'; return null; }
+  return profile;
+}
+
+export async function logout() {
+  await sb.auth.signOut();
+  location.href = 'index.html';
+}
+
+// ---------- DOM ----------
+export const $ = (sel, root = document) => root.querySelector(sel);
+export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+export function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+export function h(html) {
+  const t = document.createElement('template');
+  t.innerHTML = html.trim();
+  return t.content.firstElementChild;
+}
+
+export function division(code) { return DIVISIONS.find((d) => d.code === code) || null; }
+export const divisionName = (code) => division(code)?.name || '';
+
+export function level(n) { return LEVELS[Math.max(0, Math.min(LEVELS.length - 1, n | 0))]; }
+
+export function levelBadge(n) {
+  const l = level(n);
+  return `<span class="lvl" style="--c:${l.color};--f:${l.fg || '#fff'}">${esc(l.short)} · ${esc(l.name)}</span>`;
+}
+
+/** Bandeaux de classification de l'écran (haut + bas), selon un niveau */
+export function setClassBanners(n, extra = '') {
+  const l = level(n);
+  const txt = `${l.marking || l.name}${extra ? ' — ' + extra : ''}`;
+  document.querySelectorAll('.class-banner').forEach((b) => {
+    b.textContent = txt;
+    b.style.background = l.color;
+    b.style.color = l.fg || '#fff';
+  });
+}
+
+export function fmtDate(d, withTime = false) {
+  const date = new Date(d);
+  const opts = { year: 'numeric', month: '2-digit', day: '2-digit' };
+  if (withTime) Object.assign(opts, { hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleString('fr-FR', opts);
+}
+
+export function toast(msg, kind = 'info', ms = 4500) {
+  let box = $('#toasts');
+  if (!box) { box = h('<div id="toasts"></div>'); document.body.append(box); }
+  const el = h(`<div class="toast ${kind}"><span class="toast-k">${kind === 'error' ? 'ERREUR' : kind === 'ok' ? 'OK' : 'SYSTÈME'}</span>${esc(msg)}</div>`);
+  box.append(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, ms);
+}
+
+export function kindFromMime(mime = '', name = '') {
+  const n = name.toLowerCase();
+  if (mime === 'application/pdf' || n.endsWith('.pdf')) return 'pdf';
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('audio/')) return 'audio';
+  return 'file';
+}
+
+export function fmtSize(b) {
+  if (!b) return '';
+  const u = ['o', 'Ko', 'Mo', 'Go']; let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return `${b.toFixed(i ? 1 : 0)} ${u[i]}`;
+}
+
+export async function signedUrl(path, seconds = 3600) {
+  const { data, error } = await sb.storage.from('fra').createSignedUrl(path, seconds);
+  if (error) throw error;
+  return data.signedUrl;
+}
+
+/** Rendu d'une pièce jointe (PDF, image, vidéo, son, fichier) */
+export async function renderAttachment(att) {
+  let url;
+  try { url = await signedUrl(att.storage_path); }
+  catch { return h(`<div class="att att-err">Fichier inaccessible : ${esc(att.name)}</div>`); }
+  const head = `<div class="att-head"><span class="att-kind">${att.kind.toUpperCase()}</span><span class="att-name">${esc(att.name)}</span><a href="${url}" target="_blank" rel="noopener" class="att-open">Ouvrir ↗</a></div>`;
+  switch (att.kind) {
+    case 'pdf':   return h(`<div class="att">${head}<iframe src="${url}" class="att-pdf" title="${esc(att.name)}"></iframe></div>`);
+    case 'image': return h(`<div class="att">${head}<img src="${url}" alt="${esc(att.name)}" class="att-img"></div>`);
+    case 'video': return h(`<div class="att">${head}<video src="${url}" controls preload="metadata" class="att-video"></video></div>`);
+    case 'audio': return h(`<div class="att">${head}<audio src="${url}" controls preload="metadata" class="att-audio"></audio></div>`);
+    default:      return h(`<div class="att">${head}</div>`);
+  }
+}
+
+/**
+ * Mise en forme du texte des dossiers (Markdown simplifié) :
+ *   # Titre   ## Sous-titre   **gras**   *italique*   - liste   > citation   ---
+ *   [[texte]]  -> passage caviardé (barre noire, le texte n'est pas affiché)
+ *   {{texte}}  -> passage surligné "note manuscrite"
+ */
+export function renderBody(src = '') {
+  const inline = (s) => esc(s)
+    .replace(/\[\[(.+?)\]\]/g, (_, t) => `<span class="redact" title="[DONNÉES EXPURGÉES]">${'█'.repeat(Math.max(3, Math.min(40, t.length)))}</span>`)
+    .replace(/\{\{(.+?)\}\}/g, '<span class="handnote">$1</span>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<em>$2</em>');
+  const lines = src.replace(/\r/g, '').split('\n');
+  let out = '', list = false, para = [], quote = [];
+  const flushQuote = () => { if (quote.length) { out += `<blockquote>${quote.map(inline).join('<br>')}</blockquote>`; quote = []; } };
+  const flushPara = () => { flushQuote(); if (para.length) { out += `<p>${para.map(inline).join('<br>')}</p>`; para = []; } };
+  const closeList = () => { if (list) { out += '</ul>'; list = false; } };
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    if (!line.trim()) { flushPara(); closeList(); continue; }
+    let m;
+    if ((m = line.match(/^(#{1,3})\s+(.*)$/))) { flushPara(); closeList(); out += `<h${m[1].length + 1}>${inline(m[2])}</h${m[1].length + 1}>`; continue; }
+    if (/^---+$/.test(line.trim())) { flushPara(); closeList(); out += '<hr>'; continue; }
+    if ((m = line.match(/^\s*[-•]\s+(.*)$/))) { flushPara(); if (!list) { out += '<ul>'; list = true; } out += `<li>${inline(m[1])}</li>`; continue; }
+    if ((m = line.match(/^>\s?(.*)$/))) { if (para.length) flushPara(); closeList(); quote.push(m[1]); continue; }
+    flushQuote(); closeList(); para.push(line);
+  }
+  flushPara(); closeList();
+  return out;
+}
