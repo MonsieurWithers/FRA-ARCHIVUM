@@ -162,7 +162,7 @@ export async function createGlobe(container, opts = {}) {
   function moving() {
     setDetail(false);
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => { if (!rotating && !animating && !dragging) { setDetail(true); render(); } }, 250);
+    idleTimer = setTimeout(() => { if (!animating && !dragging) { setDetail(true); render(); } }, 200);
   }
 
   function render() {
@@ -206,14 +206,16 @@ export async function createGlobe(container, opts = {}) {
   const sens = () => (57.3 / proj.scale()) * (W / Math.max(1, container.clientWidth));
   let start = null;
   svg.call(d3.drag()
-    .on('start', (e) => { rotating = false; dragging = true; hideTip(); start = { x: e.x, y: e.y, r: proj.rotate() }; })
+    .on('start', (e) => { rotating = false; dragging = true; start = { x: e.x, y: e.y, r: proj.rotate(), moved: false }; })
     .on('drag', (e) => {
       const k = sens();
       const r = start.r;
+      if (!start.moved && Math.hypot(e.x - start.x, e.y - start.y) < 3) return; // simple clic : rien ne bouge
+      if (!start.moved) { start.moved = true; hideTip(); }
       proj.rotate([r[0] + (e.x - start.x) * k, Math.max(-90, Math.min(90, r[1] - (e.y - start.y) * k)), r[2]]);
       moving(); render();
     })
-    .on('end', () => { dragging = false; moving(); }));
+    .on('end', () => { dragging = false; if (start?.moved) moving(); }));
 
   // Zoom molette
   svg.on('wheel', (e) => {
@@ -234,9 +236,12 @@ export async function createGlobe(container, opts = {}) {
   });
 
   // Rotation automatique lente
+  let frame = 0;
   const timer = d3.timer(() => {
     if (!document.body.contains(container)) { timer.stop(); return; }
-    if (rotating && !animating) { const r = proj.rotate(); proj.rotate([r[0] + 0.08, r[1], r[2]]); setDetail(false); render(); }
+    if (rotating && !animating && !dragging && (frame++ % 2 === 0)) {
+      const r = proj.rotate(); proj.rotate([r[0] + 0.16, r[1], r[2]]); setDetail(true); render();
+    }
   });
 
   function focus(lat, lon, scale) {
@@ -259,8 +264,7 @@ export async function createGlobe(container, opts = {}) {
   btn('+', 'Zoomer', () => { proj.scale(Math.min(1400, proj.scale() * 1.25)); render(); });
   btn('−', 'Dézoomer', () => { proj.scale(Math.max(200, proj.scale() / 1.25)); render(); });
   btn('Vue d\'ensemble', 'Revenir à la vue d\'ensemble', () => { proj.scale(R); render(); });
-  btn('⟳', 'Rotation automatique', () => { rotating = !rotating; moving(); });
-  tools.selectAll('button').on('click.detail', () => moving());
+  btn('⟳', 'Rotation automatique', () => { rotating = !rotating; });
 
   function countryAt(lat, lon) {
     const f = (hdCountries || countries).find((c) => d3.geoContains(c, [lon, lat]));
