@@ -62,7 +62,7 @@ function seeded(seed) {
 }
 const shuffleR = (arr, r) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
 
-const WORDS = ('CAIN BRAIN ORBIT VECTOR HALO OMEN RAVEN CINDER DELTA ECHO FABLE GHOST HOLLOW IRIS JUDAS KARMA LOTUS MANTIS NADIR ONYX PRISM QUASAR RELIC SABLE TALON UMBRA VIPER WRAITH ZENITH ABEL BEACON CIPHER DOGMA EMBER FROST GRAVE HYDRA IDOL JACKAL KNELL LARVA MOTH NEXUS OCULUS PYRE QUILL RUNE SHADE THORN URN VESSEL WIDOW YEW ASH BONE CHAPEL DUSK EDEN FLINT GRAIL HUSK ICON LAZARUS MARROW NOX OSSUARY PALE REQUIEM SAINT TOMB VEIL').split(' ');
+const WORDS = ('CAIN BRAIN ORBIT VECTOR HALO OMEN RAVEN CINDER DELTA ECHO FABLE GHOST HOLLOW IRIS JUDAS KARMA LOTUS MANTIS NADIR ONYX PRISM QUASAR RELIC SABLE TALON UMBRA VIPER WRAITH ZENITH ABEL BEACON CIPHER DOGMA EMBER FROST GRAVE HYDRA IDOL JACKAL KNELL LARVA MOTH NEXUS OCULUS PYRE QUILL RUNE SHADE THORN URN VESSEL WIDOW YEW ASH BONE CHAPEL DUSK EDEN FLINT GRAIL HUSK ICON LAZARUS MARROW NOX OSSUARY PALE REQUIEM SAINT TOMB VEIL ALTAR ANVIL ARC ATLAS BASALT BISHOP BRAMBLE CAIRN CANTOR CARRION CASKET CINDERS COBALT CORONA CROW CRYPT DIRGE DROVER EBONY ELM ENVOY FALLOW FERAL FURNACE GALLOWS GARNET GLYPH GRANITE HARROW HEARSE HERALD HEMLOCK HUNTER INK IVORY KESTREL LANTERN LEDGER LICHEN MAGPIE MANTLE MERIDIAN MIRE MONOLITH NEEDLE NETTLE OBELISK ORACLE PARISH PILGRIM PIKE QUARRY RAFTER RAMPART RECTOR RIDGE RUST SALT SCYTHE SENTRY SEXTON SIGIL SILO SLATE SPIRE STATIC SULFUR SUMMIT TALLOW TETHER THICKET TIDE TINDER VANE VERGER WARREN WEIR WICK WILLOW WINTER ZEALOT').split(' ');
 const LETTERS = 'ABCDEFGHJKLMNPRSTUVWXZ';
 const FILLER = [
   'SECURITY REMINDER — Verification codes are single-use and expire when the uplink is closed.',
@@ -80,32 +80,36 @@ const FILLER = [
 function makeRun(seed, nSeq) {
   const r = seeded(seed);
   const pick = (a) => a[Math.floor(r() * a.length)];
-  const mkId = () => `${pick(LETTERS)}${String(1 + Math.floor(r() * 20)).padStart(2, '0')}`;
-  const used = new Set();
-  const uniqueId = () => { let id; do { id = mkId(); } while (used.has(id)); used.add(id); return id; };
+  const num = () => String(1 + Math.floor(r() * 30)).padStart(2, '0');
+  const used = new Set();               // identifiants déjà attribués (uniques sur toute la liaison)
+  const uniqueId = (make) => { for (let k = 0; k < 400; k++) { const id = make(); if (!used.has(id)) { used.add(id); return id; } } return null; };
+  // mots uniques sur toute la liaison
   const words = shuffleR(WORDS.slice(), r);
   let w = 0;
-  const seq = Array.from({ length: nSeq }, () => ({ id: uniqueId(), word: words[w++ % words.length] }));
-  // fichiers : un par séquence + des leurres
-  const decoyFiles = Array.from({ length: 3 + Math.floor(r() * 3) }, () => uniqueId());
-  const fileIds = shuffleR([...seq.map((s) => s.id), ...decoyFiles], r);
-  const files = fileIds.map((fid) => {
-    const real = seq.find((s) => s.id === fid);
-    // codes leurres : identifiants proches mais jamais utilisés par une séquence
-    const n = 6 + Math.floor(r() * 4);
-    const entries = [];
-    for (let i = 0; i < n; i++) {
-      let id;
-      const base = real ? real.id : fid;
-      do {
-        id = r() < 0.5 ? `${base[0]}${String(1 + Math.floor(r() * 20)).padStart(2, '0')}` : `${pick(LETTERS)}${base.slice(1)}`;
-      } while (used.has(id) || entries.some((e) => e.id === id));
-      entries.push({ id, word: words[w++ % words.length] });
+  const nextWord = () => (w < words.length ? words[w++] : `${words[w++ % words.length]}-${w}`);
+
+  const seq = Array.from({ length: nSeq }, () => ({ id: uniqueId(() => `${pick(LETTERS)}${num()}`), word: nextWord() }));
+
+  // fichiers : noms neutres, sans lien avec les codes qu'ils contiennent
+  const nFiles = Math.min(10, Math.max(4, Math.ceil(nSeq / 2) + 2));
+  const names = new Set();
+  const files = Array.from({ length: nFiles }, () => {
+    let tag; do { tag = Math.floor(r() * 0xffff).toString(16).toUpperCase().padStart(4, '0'); } while (names.has(tag));
+    names.add(tag);
+    return { name: `UPLINK_VERC_${tag}.LOG`, tag, entries: [], filler: shuffleR(FILLER.slice(), r).slice(0, 3 + Math.floor(r() * 2)), size: 1000 + Math.floor(r() * 7000) };
+  });
+  // chaque code réel va dans un fichier au hasard (un fichier peut en contenir plusieurs, ou aucun)
+  seq.forEach((sq) => pick(files).entries.push({ id: sq.id, word: sq.word }));
+  // codes leurres : proches des vrais (même lettre ou mêmes chiffres) pour forcer une lecture attentive
+  files.forEach((f) => {
+    const target = 8 + Math.floor(r() * 4);
+    while (f.entries.length < target) {
+      const ref = pick(seq).id;
+      const id = uniqueId(() => (r() < 0.5 ? `${ref[0]}${num()}` : `${pick(LETTERS)}${ref.slice(1)}`)) || uniqueId(() => `${pick(LETTERS)}${num()}`);
+      if (!id) break;
+      f.entries.push({ id, word: nextWord() });
     }
-    if (real) entries.splice(Math.floor(r() * (entries.length + 1)), 0, { id: real.id, word: real.word });
-    const filler = shuffleR(FILLER.slice(), r).slice(0, 3 + Math.floor(r() * 2));
-    const size = 1000 + Math.floor(r() * 7000);
-    return { name: `UPLINK_VERC-${fid}.LOG`, id: fid, entries, filler, size };
+    f.entries = shuffleR(f.entries, r);
   });
   return { seq, files };
 }
@@ -714,7 +718,7 @@ function readCmd(arg) {
   const a = norm(arg).replace(/LOG$/, '');
   const file = up.run.files.find((x) => {
     const n = norm(x.name).replace(/LOG$/, '');
-    return n === a || n.replace('VERC', '') === a.replace('VERC', '') || norm(x.id) === a;
+    return n === a || norm(x.tag) === a || `VERC${norm(x.tag)}` === a;
   });
   if (!file) { sfx.error(); return print(`File not found: '${arg.toUpperCase()}'.`, 'red'); }
   const lines = [
