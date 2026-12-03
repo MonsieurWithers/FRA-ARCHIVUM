@@ -63,13 +63,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 body.intranet { padding-bottom: 48px; font-size: 14px; }
 
 .sysbar {
-  position: sticky; top: 22px; z-index: 35; height: 48px; display: flex; align-items: center; gap: 14px;
+  position: sticky; top: 22px; z-index: 35; height: 84px; display: flex; align-items: center; gap: 14px;
   padding: 0 14px; background: #262626; color: #e6e6e6; border-bottom: 1px solid #000;
 }
 .sb-brand { display: flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; min-width: 208px; }
-.sb-brand img { width: 32px; height: 32px; }
-.sb-brand b { display: block; font: 700 13px var(--sans); letter-spacing: .2em; }
-.sb-brand small { display: block; font-size: 11px; color: #a8a8a8; letter-spacing: .02em; }
+.sb-brand img { width: 74px; height: 74px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
+.sb-brand b { display: block; font: 700 18px var(--sans); letter-spacing: .2em; }
+.sb-brand small { display: block; font-size: 12.5px; color: #a8a8a8; letter-spacing: .02em; }
 .sb-search {
   width: 340px; max-width: 32vw; background: #3a3a3a; border: 1px solid #4a4a4a; color: #fff;
   padding: 6px 10px; font: 13px var(--sans); outline: none; border-radius: 0;
@@ -88,8 +88,8 @@ body.intranet { padding-bottom: 48px; font-size: 14px; }
 }
 .audio-btn.on { color: #fff; border-color: #bdbdbd; }
 
-.shell { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100vh - 118px); }
-.side { background: #f4f4f2; border-right: 1px solid var(--line2); padding: 12px 0; position: sticky; top: 70px; height: calc(100vh - 118px); overflow: auto; }
+.shell { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100vh - 154px); }
+.side { background: #f4f4f2; border-right: 1px solid var(--line2); padding: 12px 0; position: sticky; top: 106px; height: calc(100vh - 154px); overflow: auto; }
 .side-title { font: 700 10.5px var(--sans); letter-spacing: .16em; text-transform: uppercase; color: var(--ink3); padding: 6px 16px 8px; }
 .side a { display: flex; align-items: center; gap: 10px; padding: 8px 16px; font-size: 13.5px; color: var(--ink); text-decoration: none; border-left: 3px solid transparent; }
 .side a:hover { background: #e7e7e4; }
@@ -167,7 +167,7 @@ body.logon { background: #2b2b2b; padding-bottom: 22px; }
 .win-btns i { width: 11px; height: 11px; border: 1px solid #777; display: block; }
 .logon-body { padding: 22px 26px 24px; }
 .logon-brand { display: flex; align-items: center; gap: 16px; padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid var(--line2); }
-.logon-brand img { width: 78px; height: 78px; }
+.logon-brand img { width: 180px; height: 180px; }
 .logon-agency { font: 700 19px var(--serif); }
 .logon-sys { font: 12px var(--mono); color: var(--ink3); margin-top: 4px; }
 .logon-grid { display: grid; grid-template-columns: 110px 1fr; gap: 10px 12px; align-items: center; margin-bottom: 14px; }
@@ -238,7 +238,7 @@ body.logon { background: #2b2b2b; padding-bottom: 22px; }
 .sheet .banner.top { top: 0; } .sheet .banner.bottom { bottom: 0; }
 .memo-top { display: flex; justify-content: space-between; font: 12px/1.5 var(--type); color: #333; margin-bottom: 6px; }
 .memo-head { text-align: center; padding: 6px 0 16px; }
-.memo-head img { width: 96px; height: 96px; display: block; margin: 0 auto 10px; }
+.memo-head img { width: 220px; height: 220px; display: block; margin: 0 auto 14px; }
 .memo-head .agency { font: 700 17px var(--serif); letter-spacing: .16em; text-transform: uppercase; }
 .memo-head .dept { font: 12px var(--type); letter-spacing: .08em; color: #333; margin-top: 2px; }
 .memo-kind { text-align: center; font: 700 15px var(--type); letter-spacing: .5em; margin: 6px 0 18px; padding: 6px 0; border-top: 2px solid #111; border-bottom: 1px solid #111; }
@@ -416,6 +416,8 @@ body.logon { background: #2b2b2b; padding-bottom: 22px; }
   .stamp { display: none; }
   .who, .statusbar #sbMid { display: none; }
   .sb-brand { min-width: 0; }
+  .sb-brand img { width: 52px; height: 52px; }
+  .memo-head img { width: 150px; height: 150px; }
   .doc-table .hide-m { display: none; }
   .dossier-card, .kv { grid-template-columns: 1fr; }
   .class-block { grid-template-columns: 1fr; }
