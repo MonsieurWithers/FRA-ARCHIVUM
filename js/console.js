@@ -6,6 +6,10 @@
 // Les deux consoles communiquent par un canal de diffusion temps réel (Supabase Realtime).
 import { sb, h, esc } from './core.js';
 import { sfx } from './sound.js';
+import * as CFG from './config.js';
+
+// Mot secret qui ouvre le terminal (modifiable dans config.js : export const CONSOLE_WORD = '...')
+const SECRET = String(CFG.CONSOLE_WORD || 'FRA-NET').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 let me = null;
 let term = null;      // éléments DOM
@@ -252,15 +256,54 @@ export function initConsole(profile) {
   const mirror = () => { term.typed.textContent = term.input.value; };
   term.input.addEventListener('input', mirror);
 
-  // Bouton dans la barre système
+  // Accès caché : les joueurs doivent découvrir le terminal par eux-mêmes.
+  // Une fois découvert (sur ce navigateur), le bouton TERMINAL et la touche F2 apparaissent.
+  const isGm = profile.role === 'gm';
+  const foundKey = `fra-term-found-${profile.username}`;
+  let found = isGm;
+  try { found = found || localStorage.getItem(foundKey) === '1'; } catch { /* stockage indisponible */ }
   const btn = h('<button class="audio-btn term-btn" type="button" title="Terminal (F2)">▮ TERMINAL</button>');
   const anchor = document.getElementById('audioBtn');
   anchor?.parentNode.insertBefore(btn, anchor);
   btn.onclick = () => toggleConsole();
+  btn.classList.toggle('hidden', !found);
+  const discover = () => {
+    if (!found) {
+      found = true;
+      try { localStorage.setItem(foundKey, '1'); } catch { /* stockage indisponible */ }
+      btn.classList.remove('hidden');
+    }
+    toggleConsole(true);
+  };
+  // 1) le mot secret tapé dans une barre de recherche puis Entrée
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'F2') { e.preventDefault(); toggleConsole(); }
-    else if (e.key === 'Escape' && !root.classList.contains('hidden') && document.activeElement === term.input) toggleConsole(false);
+    const t = e.target;
+    if (e.key !== 'Enter' || !t || t.tagName !== 'INPUT' || t === term.input) return;
+    if (String(t.value).toUpperCase().replace(/[^A-Z0-9]/g, '') !== SECRET) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    t.value = ''; t.blur();
+    discover();
+  }, true);
+  // 2) le mot secret tapé au clavier n'importe où sur la page (hors champ de saisie)
+  let buf = '';
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'F2') { if (found) { e.preventDefault(); toggleConsole(); } return; }
+    if (e.key === 'Escape' && !root.classList.contains('hidden') && document.activeElement === term.input) { toggleConsole(false); return; }
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable || e.key.length !== 1) return;
+    buf = (buf + e.key.toUpperCase()).replace(/[^A-Z0-9]/g, '').slice(-SECRET.length);
+    if (buf === SECRET) { buf = ''; discover(); }
   });
+  // 3) trois clics rapides sur le sceau de l'Agence
+  const seal = document.querySelector('.sysbar img, header img');
+  if (seal) {
+    let clicks = [];
+    seal.addEventListener('click', (e) => {
+      const now = Date.now();
+      clicks = clicks.filter((x) => now - x < 900).concat(now);
+      if (clicks.length >= 3) { clicks = []; e.preventDefault(); discover(); }
+    });
+  }
   root.querySelector('.term-x').onclick = () => toggleConsole(false);
   backdrop.onclick = () => toggleConsole(false);
   root.addEventListener('mousedown', (e) => { if (!e.target.closest('button') && window.getSelection().isCollapsed) setTimeout(() => term.input.focus(), 0); });

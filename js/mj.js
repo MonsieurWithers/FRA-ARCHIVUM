@@ -761,7 +761,7 @@ async function renderUplinks() {
   view.innerHTML = `
     <div class="page-head"><div><div class="kicker">Direction › Uplinks</div><h1>Uplinks</h1></div>
       <div class="actions"><button class="btn" id="uNew">+ Nouvel uplink</button></div></div>
-    <p class="help" style="margin-top:-6px">Les joueurs ouvrent leur terminal (bouton <b>TERMINAL</b> ou touche <b>F2</b>) et tapent tous les deux <code>UPLINK_CONNECT &lt;IP&gt;</code>. Le premier connecté devient l'<b>hôte</b> (il reçoit les demandes de code et tape <code>UPLINK_VERIFY</code>), le second l'<b>opérateur</b> (il tape <code>LIST UPLINK_VERIFICATION_CODES</code> puis <code>READ &lt;fichier&gt;</code>). Donne-leur l'adresse IP en jeu.</p>
+    <p class="help" style="margin-top:-6px">Le terminal est caché aux joueurs : ils l'ouvrent en tapant le mot secret <b>FRA-NET</b> dans la barre de recherche (ou n'importe où sur la page), ou en cliquant trois fois sur le sceau. Une fois découvert, le bouton <b>TERMINAL</b> et la touche <b>F2</b> apparaissent sur leur navigateur. Ils tapent ensuite tous les deux <code>UPLINK_CONNECT &lt;IP&gt;</code>. Le premier connecté devient l'<b>hôte</b> (il reçoit les demandes de code et tape <code>UPLINK_VERIFY</code>), le second l'<b>opérateur</b> (il tape <code>LIST UPLINK_VERIFICATION_CODES</code> puis <code>READ &lt;fichier&gt;</code>). Donne-leur l'adresse IP en jeu.</p>
     <div class="map-grid">
       <div>
         <div class="panel"><h3>Uplinks configurés</h3>
