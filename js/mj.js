@@ -1,10 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { sb, requireProfile, logout, $, $$, h, esc, level, levelBadge, fmtDate, fmtSize, toast, kindFromMime, toEmail, signedUrl, setClassBanners, divisionName, parseTags, tagChips, docDate } from './core.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, LEVELS, CATEGORIES, DIVISIONS, AFFILIATIONS, MAX_AGENTS } from './config.js';
-import { buildSheet } from './sheet.js';
+import { buildSheet, SIG_FONTS, signatureHtml } from './sheet.js';
 import { playEvent, HACK_PRESETS } from './events.js';
 import { bindAudioButton, sfx } from './sound.js';
 import { startShell } from './shell.js';
+import { initConsole, joinUplinkTopic } from './console.js';
 import { createGlobe, markerCard, STATUS, fmtCoord } from './globe.js';
 
 const profile = await requireProfile({ gm: true });
@@ -15,6 +16,7 @@ const state = { agents: [], docs: [], online: {}, media: [] };
 
 startShell(profile);
 setClassBanners(5);
+initConsole(profile);
 $('#logout').onclick = logout;
 bindAudioButton($('#audioBtn'));
 
@@ -30,7 +32,7 @@ async function q(promise, okMsg) {
 const levelOptions = (sel, short = false) => LEVELS.map((l, i) => `<option value="${i}" ${+sel === i ? 'selected' : ''}>${short ? `N${i} · ${esc(l.short)}` : `N${i} — ${esc(l.name)}`}</option>`).join('');
 const divisionOptions = (sel) => `<option value="">— aucune —</option>` + DIVISIONS.map((d) => `<option value="${d.code}" ${d.code === sel ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
 const agentName = (id) => { const a = state.agents.find((x) => x.id === id); return a ? a.display_name : '—'; };
-const typeLabel = { alert: 'Alerte', transmission: 'Transmission', hack: 'Piratage', decrypt: 'Décryptage', notice: 'Notification' };
+const typeLabel = { alert: 'Alerte', transmission: 'Transmission', hack: 'Piratage', coop: 'Piratage coopératif', decrypt: 'Décryptage', notice: 'Notification' };
 const setNav = (n) => $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === n));
 
 function modal(html) {
@@ -113,6 +115,7 @@ function feedItem(r) {
   const p = ev.payload || {};
   let txt;
   if (ev.type === 'hack') txt = `Piratage « ${esc(p.title || p.target_name || '')} » : <b style="color:${r.success ? 'var(--green)' : 'var(--red2)'}">${r.success ? 'RÉUSSI' : 'ÉCHEC'}</b> <span class="dim">(${r.data?.attempts_used ?? '?'} erreur(s), ${r.data?.seconds ?? '?'} s)</span>`;
+  else if (ev.type === 'coop') txt = `Piratage coopératif « ${esc(p.title || p.target_name || '')} » (${r.data?.role === 'operator' ? 'opérateur' : 'analyste'}) : <b style="color:${r.success ? 'var(--green)' : 'var(--red2)'}">${r.success ? 'RÉUSSI' : 'ÉCHEC'}</b> <span class="dim">(${r.data?.layers ?? '?'} couche(s), ${r.data?.errors ?? '?'} erreur(s), ${r.data?.seconds ?? '?'} s)</span>`;
   else if (ev.type === 'decrypt') txt = `Décryptage « ${esc(p.title || '')} » : <b style="color:${r.success ? 'var(--green)' : 'var(--red2)'}">${r.success ? 'RÉUSSI' : 'ÉCHEC'}</b>`;
   else if (ev.type === 'transmission') txt = `a accusé réception de « ${esc(p.subject || 'transmission')} »`;
   else txt = `a répondu (${esc(ev.type || '?')})`;
@@ -219,6 +222,21 @@ async function renderEditor(id) {
             <label class="field"><span>Date du dossier</span><input class="input" type="date" id="f_date" value="${esc(doc.doc_date || '')}"></label>
             <label class="field"><span>Photo principale (agrafée au mémo)</span><select class="input" id="f_cover"></select></label>
           </div>
+          <h3 style="margin-top:14px">Signature</h3>
+          <div class="row">
+            <label class="field"><span>Signataire (nom complet)</span><input class="input" id="f_sign_name" list="signerList" value="${esc(doc.sign_name || '')}" placeholder="ex. : Helmann Solomon"></label>
+            <label class="field"><span>Fonction</span><input class="input" id="f_sign_title" value="${esc(doc.sign_title || '')}" placeholder="ex. : Directeur"></label>
+          </div>
+          <datalist id="signerList">${[...new Set(state.docs.map((x) => x.sign_name).filter(Boolean))].map((n) => `<option>${esc(n)}</option>`).join('')}</datalist>
+          <div class="row">
+            <label class="field"><span>Écriture</span><select class="input" id="f_sign_style">
+              <option value="">Automatique (propre au signataire)</option>
+              ${SIG_FONTS.map((x) => `<option value="${x.key}" ${doc.sign_style === x.key ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}
+            </select></label>
+            <label class="field"><span>Ou image de signature (scan)</span><select class="input" id="f_sign_image"></select></label>
+          </div>
+          <div class="sig-preview" id="sigPrev"></div>
+          <p class="help" style="margin-top:-6px">Un même signataire garde la même signature dans tous les dossiers. Pour un vrai scan, joins une image PNG (fond transparent ou blanc) dans « Pièces jointes » puis choisis-la ici. Signataire vide = paraphe générique de la division.</p>
           <label class="field"><span>Mots-clés (séparés par des virgules)</span><input class="input mono" id="f_tags" list="tagList" value="${esc((doc.tags || []).join(', '))}" placeholder="ex. : ENTITÉ, CLASSE-K, CRYPTIDE, ARTEFACT"></label>
           <datalist id="tagList">${[...new Set(state.docs.flatMap((x) => x.tags || []))].map((t) => `<option>${esc(t)}</option>`).join('')}</datalist>
           <p class="help" style="margin-top:-6px">Date vide = date de dernière modification. La photo principale se choisit parmi les images jointes au dossier (voir « Pièces jointes » plus bas).</p>
@@ -264,8 +282,26 @@ async function renderEditor(id) {
     doc_date: $('#f_date').value || null,
     tags: parseTags($('#f_tags').value),
     cover_attachment: $('#f_cover').value || null,
+    sign_name: $('#f_sign_name').value.trim(),
+    sign_title: $('#f_sign_title').value.trim(),
+    sign_style: $('#f_sign_style').value,
+    sign_image: $('#f_sign_image').value || null,
     listed: $('#f_listed').checked,
   });
+  const drawSig = () => {
+    const n = $('#f_sign_name').value.trim();
+    $('#sigPrev').innerHTML = n && !$('#f_sign_image').value ? signatureHtml(n, $('#f_sign_style').value) : '';
+  };
+  // signataire déjà utilisé : reprend sa fonction et son écriture
+  $('#f_sign_name').addEventListener('change', () => {
+    const prev = state.docs.find((x) => x.sign_name && x.sign_name === $('#f_sign_name').value.trim() && x.id !== id);
+    if (prev) {
+      if (!$('#f_sign_title').value) $('#f_sign_title').value = prev.sign_title || '';
+      $('#f_sign_style').value = prev.sign_style || '';
+    }
+    drawSig(); drawPreview();
+  });
+  ['#f_sign_name', '#f_sign_style', '#f_sign_image'].forEach((k) => $(k).addEventListener('input', drawSig));
   const drawPreview = () => {
     const d = { ...doc, ...get() };
     const p = $('#preview'); p.innerHTML = '';
@@ -273,7 +309,7 @@ async function renderEditor(id) {
   };
   let t; const debounced = () => { clearTimeout(t); t = setTimeout(drawPreview, 250); };
   $$('#view input, #view textarea, #view select').forEach((el) => el.addEventListener('input', debounced));
-  drawPreview();
+  drawPreview(); drawSig();
 
   let dirty = false;
   $$('#view input, #view textarea, #view select').forEach((el) => el.addEventListener('input', () => { dirty = true; }));
@@ -311,6 +347,9 @@ async function renderEditor(id) {
     const sel = $('#f_cover'); const cur = sel.value || doc.cover_attachment || '';
     sel.innerHTML = '<option value="">— aucune —</option>' + atts.filter((a) => a.kind === 'image')
       .map((a) => `<option value="${a.id}" ${a.id === cur ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+    const ss = $('#f_sign_image'); const sc = ss.value || doc.sign_image || '';
+    ss.innerHTML = '<option value="">— aucune —</option>' + atts.filter((a) => a.kind === 'image')
+      .map((a) => `<option value="${a.id}" ${a.id === sc ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
   };
   const drawAtts = (list) => {
     drawCover();
@@ -320,7 +359,7 @@ async function renderEditor(id) {
       || '<tr><td class="dim">Aucune pièce jointe.</td></tr>';
   };
   drawAtts(atts);
-  drawPreview();
+  drawPreview(); drawSig();
   $('#attList').onclick = async (e) => {
     const o = e.target.closest('[data-open]'); const d = e.target.closest('[data-del]');
     if (o) { const a = atts.find((x) => x.id === o.dataset.open); window.open(await signedUrl(a.storage_path), '_blank'); }
@@ -463,21 +502,31 @@ async function renderEvents() {
         <div class="actions"><button type="button" class="btn" data-preview>Tester</button><button class="btn primary">Lancer</button></div>
       </form>
 
-      <form class="ev-card" id="evDec">
-        <h3>⌬ Décryptage</h3>
+      <form class="ev-card" id="evCoop">
+        <h3>⧉ Piratage coopératif</h3>
+        <p class="help" style="margin-top:0">L'<b>opérateur</b> voit les symboles et tape le code ; les <b>analystes</b> détiennent les tables de chiffrement. Ils doivent se parler pour réussir. Le champ « Destinataire » en haut est ignoré : choisis les participants ici.</p>
+        <div class="field"><span>Participants</span><div id="coopParts" class="row" style="gap:4px 16px"></div></div>
         <div class="row">
-          <label class="field"><span>Titre</span><input class="input" name="title" value="Message intercepté"></label>
-          <label class="field"><span>Mode</span><select class="input" name="mode"><option value="cinematic">Cinématique (se révèle seul)</option><option value="puzzle">Énigme (trouver la clé)</option></select></label>
+          <label class="field"><span>Opérateur</span><select class="input" name="operator" id="coopOp"></select></label>
+          <label class="field"><span>Titre</span><input class="input" name="title" value="Intrusion coordonnée"></label>
         </div>
-        <label class="field"><span>Texte en clair</span><textarea class="input" name="text" style="min-height:100px" required></textarea></label>
+        <label class="field"><span>Système ciblé</span><input class="input" name="target_name" value="PARE-FEU DU SERVEUR CENTRAL"></label>
         <div class="row">
-          <label class="field"><span>Durée cinématique (s)</span><input class="input" type="number" name="duration" value="12" min="3"></label>
-          <label class="field"><span>Essais (énigme)</span><input class="input" type="number" name="attempts" value="3" min="1"></label>
-          <label class="field"><span>Clé 1–25 (vide = aléatoire)</span><input class="input" type="number" name="shift" min="1" max="25"></label>
+          <label class="field"><span>Couches de sécurité</span><select class="input" name="layers">${[1, 2, 3, 4, 5].map((n) => `<option ${n === 3 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+          <label class="field"><span>Symboles par couche</span><select class="input" name="symbols">${[3, 4, 5, 6].map((n) => `<option ${n === 4 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         </div>
-        <label class="field"><span>Indice (énigme)</span><input class="input" name="hint" placeholder="ex. : le nombre de victimes du Site 19"></label>
-        <label class="field"><span>Récompense : débloquer le dossier</span><select class="input" name="reward_document">${docOpts}</select></label>
-        <div class="actions"><button type="button" class="btn" data-preview>Tester</button><button class="btn primary">Lancer</button></div>
+        <div class="row">
+          <label class="field"><span>Temps total (s)</span><input class="input" type="number" name="time_limit" value="240" min="30"></label>
+          <label class="field"><span>Pénalité par erreur (s)</span><input class="input" type="number" name="penalty" value="20" min="0"></label>
+        </div>
+        <label class="field"><span>Message en cas de réussite</span><input class="input" name="success_message" value="Pare-feu neutralisé. Accès complet au serveur."></label>
+        <label class="field"><span>Message en cas d'échec</span><input class="input" name="fail_message" value="Intrusion détectée. La liaison a été coupée."></label>
+        <label class="field"><span>Récompense : débloquer le dossier (pour tous les participants)</span><select class="input" name="reward_document">${docOpts}</select></label>
+        <div class="actions">
+          <button type="button" class="btn" data-preview-role="operator">Aperçu opérateur</button>
+          <button type="button" class="btn" data-preview-role="analyst">Aperçu analyste</button>
+          <button class="btn primary">Lancer</button>
+        </div>
       </form>
 
       <form class="ev-card" id="evNotice">
@@ -497,6 +546,25 @@ async function renderEvents() {
   };
   drawTargets();
   tSel.addEventListener('refresh', drawTargets);
+
+  // Piratage coopératif : liste des participants
+  const coopParts = $('#coopParts');
+  const drawCoopParts = () => {
+    const checked = new Set($$('#coopParts input:checked').map((i) => i.value));
+    const first = !coopParts.children.length;
+    coopParts.innerHTML = state.agents.filter((a) => a.role !== 'gm' && a.active).map((a) => `
+      <label class="check" style="flex:0 0 auto;margin:0"><input type="checkbox" name="participants" value="${a.id}" ${(first ? state.online[a.id] : checked.has(a.id)) ? 'checked' : ''}>
+        ${state.online[a.id] ? '● ' : '○ '}${esc(a.display_name)}</label>`).join('') || '<span class="dim">Aucun agent.</span>';
+    drawCoopOp();
+  };
+  const drawCoopOp = () => {
+    const sel = $('#coopOp'); const cur = sel.value;
+    const ids = $$('#coopParts input:checked').map((i) => i.value);
+    sel.innerHTML = ids.map((id) => `<option value="${id}" ${id === cur ? 'selected' : ''}>${esc(agentName(id))}</option>`).join('') || '<option value="">— cocher des participants —</option>';
+  };
+  drawCoopParts();
+  coopParts.addEventListener('change', drawCoopOp);
+  tSel.addEventListener('refresh', drawCoopParts);
 
   bindStopButtons();
   $('#stopAll')?.addEventListener('click', stopAll);
@@ -529,9 +597,18 @@ async function renderEvents() {
       const d = formData(f);
       return { type: 'hack', payload: { ...d, time_limit: +d.time_limit || 0, reward_document: d.reward_document || null } };
     },
-    evDec: (f) => {
+    evCoop: (f, forPreview = false) => {
       const d = formData(f);
-      return { type: 'decrypt', payload: { ...d, duration: +d.duration || 12, attempts: +d.attempts || 3, shift: d.shift ? +d.shift : null, reward_document: d.reward_document || null } };
+      const parts = $$('#coopParts input:checked').map((i) => i.value);
+      if (!parts.length && !forPreview) { toast('Coche au moins un participant.', 'error'); return null; }
+      const operator = parts.includes(d.operator) ? d.operator : parts[0];
+      return { type: 'coop', payload: {
+        title: d.title, target_name: d.target_name, participants: parts, operator,
+        names: Object.fromEntries(parts.map((id) => [id, agentName(id)])),
+        layers: +d.layers || 3, symbols: +d.symbols || 4, time_limit: +d.time_limit || 240, penalty: +d.penalty || 0,
+        seed: Math.floor(Math.random() * 2 ** 31), success_message: d.success_message, fail_message: d.fail_message,
+        reward_document: d.reward_document || null,
+      } };
     },
     evNotice: (f) => ({ type: 'notice', payload: { message: formData(f).message } }),
   };
@@ -543,15 +620,40 @@ async function renderEvents() {
       const ev = await build(f);
       playEvent({ id: 'preview-' + Date.now(), created_at: new Date().toISOString(), ...ev }, { preview: true });
     });
+    f.querySelectorAll('[data-preview-role]').forEach((b) => b.addEventListener('click', async () => {
+      const ev = await build(f, true);
+      playEvent({ id: 'preview-' + Date.now(), created_at: new Date().toISOString(), ...ev }, { preview: true, role: b.dataset.previewRole });
+    }));
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       const ev = await build(f);
-      const target = tSel.value || null;
+      if (!ev) return;
+      const target = ev.type === 'coop' ? null : (tSel.value || null);
+      if (ev.type === 'coop') {
+        const row = await q(sb.from('events').insert({ ...ev, target }).select().single(),
+          `Piratage coopératif lancé pour ${ev.payload.participants.length} agent(s).`);
+        watchCoop(row);
+        sfx.beep();
+        return renderEvents();
+      }
       await q(sb.from('events').insert({ ...ev, target }), `${typeLabel[ev.type]} envoyée à ${target ? agentName(target) : 'tous les agents'}.`);
       sfx.beep();
       if (ev.type !== 'notice') renderEvents();
     });
   });
+}
+
+// Suivi en direct d'un piratage coopératif
+function watchCoop(ev) {
+  const ch = sb.channel(`coop-${ev.id}`, { config: { broadcast: { self: false } } });
+  const who = (m) => (m.from ? agentName(m.from) : 'Équipe');
+  ch.on('broadcast', { event: 'act' }, ({ payload: m }) => {
+    if (m.t === 'solve') toast(`Piratage coopératif : couche ${m.layer + 1} franchie (${who(m)}).`, 'ok');
+    else if (m.t === 'err') toast(`Piratage coopératif : code rejeté (${who(m)}).`, 'error', 3500);
+    else if (m.t === 'done') { toast('Piratage coopératif RÉUSSI.', 'ok', 8000); setTimeout(() => sb.removeChannel(ch), 3000); }
+    else if (m.t === 'fail') { toast('Piratage coopératif ÉCHOUÉ (temps écoulé).', 'error', 8000); setTimeout(() => sb.removeChannel(ch), 3000); }
+  }).subscribe();
+  setTimeout(() => sb.removeChannel(ch), ((ev.payload?.time_limit || 240) + 120) * 1000);
 }
 
 // =====================================================================
@@ -609,6 +711,221 @@ async function renderMedia() {
       };
     }
   };
+}
+
+// =====================================================================
+//  UPLINKS (terminaux à pirater à deux)
+// =====================================================================
+const uplinkLive = {};      // id -> { text, cls }
+const uplinkWatch = {};     // id -> abonnement
+function watchUplinks(list) {
+  list.filter((u) => u.active).forEach((u) => {
+    if (uplinkWatch[u.id]) return;
+    const nm = (id, fallback) => (id ? agentName(id) : '') || fallback || 'Agent';
+    const set = (text, cls = '') => {
+      uplinkLive[u.id] = { text, cls };
+      const cell = document.querySelector(`[data-live="${u.id}"]`);
+      if (cell) { cell.textContent = text; cell.className = `live ${cls}`; }
+    };
+    uplinkWatch[u.id] = joinUplinkTopic(u.id, (m) => {
+      if (!m) return;
+      if (m.t === 'hello') set(`${nm(m.from, m.name)} connecté · en attente`, 'wait');
+      else if (m.t === 'accept') { set(`En cours · hôte ${nm(m.host, m.name)}`, 'run'); toast(`Uplink « ${u.name} » : liaison établie.`, 'ok'); }
+      else if (m.t === 'progress') set(`En cours · séquence ${m.idx}/${u.sequences} · ${m.errors} erreur(s)`, 'run');
+      else if (m.t === 'error') { set(`En cours · code rejeté (${m.errors} erreur(s))`, 'run'); toast(`Uplink « ${u.name} » : code rejeté.`, 'error', 3000); }
+      else if (m.t === 'done') { set('RÉUSSI', 'ok'); toast(`Uplink « ${u.name} » : RÉUSSI.`, 'ok', 8000); }
+      else if (m.t === 'fail') { set('ÉCHEC · terminaux suspendus', 'fail'); toast(`Uplink « ${u.name} » : ÉCHEC, terminaux suspendus.`, 'error', 8000); }
+      else if (m.t === 'busy') set('Liaison occupée (3e terminal refusé)', 'run');
+    });
+  });
+}
+
+const actLogItem = (a, upname) => `<div class="u-log"><span class="mono">${esc(a.cmd)}</span> · ${esc(agentName(a.user_id) || 'Agent')} · ${esc(upname)}<span class="dim mono" style="float:right;font-size:11.5px">${fmtDate(a.created_at, true)}</span></div>`;
+
+const randomIp = () => `${[10, 172, 192][Math.floor(Math.random() * 3)]}.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}.${1 + Math.floor(Math.random() * 253)}`;
+
+async function renderUplinks() {
+  setNav('uplinks');
+  await Promise.all([loadDocs(), loadAgents()]);
+  const [ups, runs, acts] = await Promise.all([
+    q(sb.from('uplinks').select('*').order('created_at', { ascending: false })),
+    q(sb.from('uplink_runs').select('*').order('created_at', { ascending: false }).limit(40)),
+    q(sb.from('uplink_action_log').select('*').order('created_at', { ascending: false }).limit(30)),
+  ]);
+  watchUplinks(ups);
+  const now = new Date();
+  const locked = state.agents.filter((a) => a.console_locked_until && new Date(a.console_locked_until) > now);
+  const docOpts = (sel) => `<option value="">— aucune —</option>` + state.docs.map((d) => `<option value="${d.id}" ${d.id === sel ? 'selected' : ''}>${esc(d.code)} — ${esc(d.title)}</option>`).join('');
+  const upName = (id) => ups.find((u) => u.id === id)?.name || '—';
+
+  view.innerHTML = `
+    <div class="page-head"><div><div class="kicker">Direction › Uplinks</div><h1>Uplinks</h1></div>
+      <div class="actions"><button class="btn" id="uNew">+ Nouvel uplink</button></div></div>
+    <p class="help" style="margin-top:-6px">Les joueurs ouvrent leur terminal (bouton <b>TERMINAL</b> ou touche <b>F2</b>) et tapent tous les deux <code>UPLINK_CONNECT &lt;IP&gt;</code>. Le premier connecté devient l'<b>hôte</b> (il reçoit les demandes de code et tape <code>UPLINK_VERIFY</code>), le second l'<b>opérateur</b> (il tape <code>LIST UPLINK_VERIFICATION_CODES</code> puis <code>READ &lt;fichier&gt;</code>). Donne-leur l'adresse IP en jeu.</p>
+    <div class="map-grid">
+      <div>
+        <div class="panel"><h3>Uplinks configurés</h3>
+          <table class="list"><thead><tr><th>Nom</th><th>Adresse IP</th><th>Séq.</th><th>Délai</th><th>État en direct</th><th></th></tr></thead><tbody id="uRows">
+          ${ups.map((u) => `<tr class="click" data-id="${u.id}">
+            <td>${esc(u.name)}${u.active ? '' : ' <span class="tag">inactif</span>'}${u.allow_solo ? ' <span class="tag">solo</span>' : ''}</td>
+            <td class="mono">${esc(u.ip)}</td><td>${u.sequences}</td><td class="mono">${Math.floor(u.time_limit / 60)}:${String(u.time_limit % 60).padStart(2, '0')}</td>
+            <td><span data-live="${u.id}" class="live ${uplinkLive[u.id]?.cls || ''}">${esc(uplinkLive[u.id]?.text || (u.active ? 'Aucun terminal connecté' : '—'))}</span></td>
+            <td class="actions"><button class="btn sm" data-edit="${u.id}">Modifier</button></td></tr>`).join('') || '<tr><td colspan="6" class="dim">Aucun uplink. Crée le premier avec le formulaire.</td></tr>'}
+          </tbody></table></div>
+
+        <div class="panel"><h3>Terminaux suspendus (${locked.length})</h3>
+          ${locked.length ? `<table class="list"><tbody>${locked.map((a) => `<tr><td>${esc(a.display_name)}</td>
+            <td class="muted mono" style="font-size:12px">jusqu'au ${fmtDate(a.console_locked_until, true)}</td>
+            <td class="actions"><button class="btn sm" data-unlock="${a.id}">Lever</button></td></tr>`).join('')}</tbody></table>
+            <div class="actions" style="margin-top:8px"><button class="btn sm" id="unlockAll">Tout lever</button></div>`
+            : '<div class="dim">Aucun terminal suspendu.</div>'}
+        </div>
+
+        <div class="panel"><h3>Opérations distantes exécutées</h3>
+          <div id="uActLog">${(acts || []).length ? (acts || []).map((a) => actLogItem(a, upName(a.uplink_id))).join('') : '<div class="dim" id="uActEmpty">Aucune opération exécutée pour l\'instant.</div>'}</div>
+          ${(acts || []).length ? '<div class="actions" style="margin-top:8px"><button class="btn sm" id="uActClear">Réinitialiser</button></div>' : ''}
+          <p class="help" style="margin-bottom:0">Réinitialiser rend à nouveau disponibles les opérations « usage unique ».</p>
+        </div>
+
+        <div class="panel"><h3>Historique</h3>
+          ${runs.length ? `<table class="list"><thead><tr><th>Date</th><th>Uplink</th><th>Agent</th><th>Rôle</th><th>Résultat</th><th>Erreurs</th><th>Durée</th><th></th></tr></thead><tbody>${runs.map((r) => `<tr>
+            <td class="mono" style="font-size:12px">${fmtDate(r.created_at, true)}</td><td>${esc(upName(r.uplink_id))}</td><td>${esc(agentName(r.user_id))}</td>
+            <td>${r.role === 'host' ? 'Hôte' : r.role === 'operator' ? 'Opérateur' : 'Solo'}</td>
+            <td>${r.success ? '<span class="tag green">Réussi</span>' : '<span class="tag red">Échec</span>'}</td>
+            <td>${r.errors}</td><td class="mono">${Math.floor(r.seconds / 60)}:${String(r.seconds % 60).padStart(2, '0')}</td>
+            <td class="actions"><button class="btn sm ghost" data-delrun="${r.id}" title="Supprimer : si c'était la seule réussite de l'agent, il perd l'accès à la session distante">✕</button></td></tr>`).join('')}</tbody></table>`
+            : '<div class="dim">Aucune tentative pour l\'instant.</div>'}
+        </div>
+      </div>
+
+      <form class="panel" id="uForm">
+        <h3 id="uFormTitle">Nouvel uplink</h3>
+        <label class="field"><span>Nom (visible par les joueurs après connexion)</span><input class="input" name="name" required placeholder="ex. : Serveur du Complexe 7"></label>
+        <div class="row" style="align-items:flex-end">
+          <label class="field"><span>Adresse IP (à donner en jeu)</span><input class="input mono" name="ip" required></label>
+          <button type="button" class="btn" id="uRandIp" style="flex:0 0 auto;margin-bottom:1em">IP aléatoire</button>
+        </div>
+        <div class="row">
+          <label class="field"><span>Séquences (7 à 20)</span><input class="input" type="number" name="sequences" min="7" max="20" value="7"></label>
+          <label class="field"><span>Temps total (s)</span><input class="input" type="number" name="time_limit" min="60" max="3600" value="420"></label>
+        </div>
+        <div class="row">
+          <label class="field"><span>Gel après erreur (s)</span><input class="input" type="number" name="error_delay" min="0" max="300" value="20"></label>
+          <label class="field"><span>Suspension si échec (h)</span><input class="input" type="number" name="lock_hours" min="0" max="720" value="24"></label>
+        </div>
+        <label class="field"><span>Récompense : débloquer le dossier (pour les deux joueurs)</span><select class="input" name="reward_document">${docOpts('')}</select></label>
+        <label class="field"><span>Erreurs tolérées pour une récupération intacte</span><input class="input" type="number" name="clean_errors" min="0" max="20" value="1"></label>
+        <p class="help" style="margin-top:-6px">Au-delà, le dossier et les fichiers arrivent en partie corrompus : 15 % de pertes à la première erreur en trop, puis +10 % par erreur, 60 % au maximum. Une nouvelle tentative plus propre remplace la version abîmée.</p>
+
+        <h3 style="margin-top:18px">Serveur distant : fichiers</h3>
+        <p class="help" style="margin-top:-4px">Après la réussite, les joueurs tapent <code>LIST</code> puis <code>READ &lt;fichier&gt;</code>. Écris en anglais pour l'ambiance.</p>
+        <div id="uFiles"></div>
+        <button type="button" class="btn sm" id="uAddFile">+ Ajouter un fichier</button>
+
+        <h3 style="margin-top:18px">Opérations distantes</h3>
+        <p class="help" style="margin-top:-4px">Les joueurs tapent <code>ACTIONS</code> puis <code>EXEC &lt;commande&gt;</code>. Tu es prévenu en direct à chaque exécution.</p>
+        <div id="uActs"></div>
+        <button type="button" class="btn sm" id="uAddAct">+ Ajouter une opération</button>
+        <datalist id="uCmdList">${['DOOR_UNLOCK', 'DOOR_LOCK', 'CAMERAS_OFF', 'ALARM_SILENCE', 'LIGHTS_OFF', 'ELEVATOR_OVERRIDE', 'POWER_CUT', 'CONTAINMENT_RELEASE', 'LOCKDOWN', 'DOWNLOAD_ARCHIVE'].map((c) => `<option value="${c}">`).join('')}</datalist>
+        <div style="height:14px"></div>
+        <label class="check"><input type="checkbox" name="allow_solo"> Autoriser un joueur seul (il reçoit aussi les fichiers) — pratique pour tester</label>
+        <label class="check"><input type="checkbox" name="active" checked> Actif (les joueurs peuvent s'y connecter)</label>
+        <div class="actions">
+          <button type="button" class="btn danger hidden" id="uDel">Supprimer</button>
+          <button class="btn primary">Enregistrer</button>
+        </div>
+        <p class="help" style="margin-bottom:0">Pour tester seul : coche « Autoriser un joueur seul », ouvre ton terminal (F2) et tape <code>UPLINK_CONNECT</code> suivi de l'adresse. Le MJ n'est jamais suspendu.</p>
+      </form>
+    </div>`;
+
+  const f = $('#uForm');
+  let editing = null;
+  const fill = (u) => {
+    editing = u || null;
+    $('#uFormTitle').textContent = u ? `Modifier « ${u.name} »` : 'Nouvel uplink';
+    f.name.value = u?.name || ''; f.ip.value = u?.ip || randomIp();
+    f.sequences.value = u?.sequences ?? 7; f.time_limit.value = u?.time_limit ?? 420;
+    f.error_delay.value = u?.error_delay ?? 20; f.lock_hours.value = u?.lock_hours ?? 24;
+    f.reward_document.value = u?.reward_document || '';
+    f.clean_errors.value = u?.clean_errors ?? 1;
+    $('#uFiles').innerHTML = ''; (u?.files || []).forEach(addFile);
+    $('#uActs').innerHTML = ''; (u?.actions || []).forEach(addAct);
+    f.allow_solo.checked = !!u?.allow_solo; f.active.checked = u ? !!u.active : true;
+    $('#uDel').classList.toggle('hidden', !u);
+  };
+  const addFile = (x = {}) => {
+    const el = h(`<div class="u-item">
+      <div class="u-item-head"><input class="input mono" data-f="name" placeholder="ACCESS_LOG.TXT" value="${esc(x.name || '')}"><button type="button" class="btn sm ghost" data-rm title="Retirer">✕</button></div>
+      <textarea class="input mono" data-f="body" rows="5" placeholder="Contenu du fichier">${esc(x.body || '')}</textarea></div>`);
+    $('#uFiles').append(el);
+  };
+  const addAct = (x = {}) => {
+    const el = h(`<div class="u-item">
+      <div class="u-item-head"><input class="input mono" data-f="cmd" list="uCmdList" placeholder="DOOR_UNLOCK" value="${esc(x.cmd || '')}"><button type="button" class="btn sm ghost" data-rm title="Retirer">✕</button></div>
+      <input class="input" data-f="description" placeholder="Description affichée (ex. : Unlock security doors, level B)" value="${esc(x.description || '')}">
+      <textarea class="input mono" data-f="response" rows="2" placeholder="Réponse du terminal (ex. : Security doors released on level B.)">${esc(x.response || '')}</textarea>
+      <label class="check"><input type="checkbox" data-f="once" ${x.once ? 'checked' : ''}> Usage unique</label></div>`);
+    $('#uActs').append(el);
+  };
+  f.addEventListener('click', (e) => { const b = e.target.closest('[data-rm]'); if (b) b.closest('.u-item').remove(); });
+  $('#uAddFile').onclick = () => addFile();
+  $('#uAddAct').onclick = () => addAct();
+  fill(null);
+  $('#uNew').onclick = () => fill(null);
+  $('#uRandIp').onclick = () => { f.ip.value = randomIp(); };
+  $('#uRows').onclick = (e) => {
+    const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+    fill(ups.find((u) => u.id === tr.dataset.id));
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const row = {
+      name: f.name.value.trim(), ip: f.ip.value.trim(),
+      sequences: Math.max(7, Math.min(20, +f.sequences.value || 7)),
+      time_limit: Math.max(60, Math.min(3600, +f.time_limit.value || 420)),
+      error_delay: Math.max(0, Math.min(300, +f.error_delay.value || 0)),
+      lock_hours: Math.max(0, Math.min(720, +f.lock_hours.value || 0)),
+      reward_document: f.reward_document.value || null, allow_solo: f.allow_solo.checked, active: f.active.checked,
+      clean_errors: Math.max(0, Math.min(20, +f.clean_errors.value || 0)),
+      files: [...$('#uFiles').children].map((el) => ({
+        name: el.querySelector('[data-f=name]').value.trim().toUpperCase().replace(/\s+/g, '_'),
+        body: el.querySelector('[data-f=body]').value,
+      })).filter((x) => x.name),
+      actions: [...$('#uActs').children].map((el) => ({
+        cmd: el.querySelector('[data-f=cmd]').value.trim().toUpperCase().replace(/[^A-Z0-9_]+/g, '_'),
+        description: el.querySelector('[data-f=description]').value.trim(),
+        response: el.querySelector('[data-f=response]').value,
+        once: el.querySelector('[data-f=once]').checked,
+      })).filter((x) => x.cmd),
+    };
+    if (ups.some((u) => u.ip.trim() === row.ip && u.id !== editing?.id && u.active)) return toast('Un autre uplink actif utilise déjà cette adresse.', 'error');
+    if (editing) await q(sb.from('uplinks').update(row).eq('id', editing.id), 'Uplink mis à jour.');
+    else await q(sb.from('uplinks').insert(row), 'Uplink créé.');
+    renderUplinks();
+  };
+  $('#uDel').onclick = async () => {
+    if (!editing || !confirm(`Supprimer l'uplink « ${editing.name} » et son historique ?`)) return;
+    await q(sb.from('uplinks').delete().eq('id', editing.id), 'Uplink supprimé.');
+    renderUplinks();
+  };
+  view.querySelectorAll('[data-delrun]').forEach((b) => b.onclick = async () => {
+    if (!confirm('Supprimer cette tentative ? Si c\'était la seule réussite de cet agent, il perd l\'accès à la session distante.')) return;
+    await q(sb.from('uplink_runs').delete().eq('id', b.dataset.delrun), 'Tentative supprimée.');
+    renderUplinks();
+  });
+  $('#uActClear')?.addEventListener('click', async () => {
+    if (!confirm('Effacer le journal des opérations ? Les opérations « usage unique » redeviennent disponibles.')) return;
+    await q(sb.from('uplink_action_log').delete().not('id', 'is', null), 'Journal des opérations effacé.');
+    renderUplinks();
+  });
+  view.querySelectorAll('[data-unlock]').forEach((b) => b.onclick = async () => {
+    await q(sb.from('profiles').update({ console_locked_until: null }).eq('id', b.dataset.unlock), 'Terminal réactivé.');
+    renderUplinks();
+  });
+  $('#unlockAll')?.addEventListener('click', async () => {
+    await q(sb.from('profiles').update({ console_locked_until: null }).in('id', locked.map((a) => a.id)), 'Tous les terminaux sont réactivés.');
+    renderUplinks();
+  });
 }
 
 // =====================================================================
@@ -882,6 +1199,7 @@ async function route() {
     if (hash.startsWith('#/mediatheque')) return await renderMedia();
     if (hash.startsWith('#/agents')) return await renderAgents();
     if (hash.startsWith('#/carte')) return await renderMapGM();
+    if (hash.startsWith('#/uplinks')) return await renderUplinks();
     if (hash.startsWith('#/journal')) return await renderJournal();
     return await renderDashboard();
   } catch (err) { console.error(err); }
@@ -890,6 +1208,7 @@ window.addEventListener('hashchange', route);
 
 await Promise.all([loadAgents(), loadDocs()]);
 await route();
+sb.from('uplinks').select('*').eq('active', true).then(({ data }) => watchUplinks(data || []));
 
 sb.channel('fra-gm')
   .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'event_responses' }, async ({ new: r }) => {
@@ -901,6 +1220,13 @@ sb.channel('fra-gm')
     toast(`${who} — ${what}`, r.success === false ? 'error' : 'ok', 8000);
     const feed = $('#feed');
     if (feed) feed.insertAdjacentHTML('afterbegin', feedItem({ ...r, events: ev }));
+  })
+  .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'uplink_action_log' }, async ({ new: a }) => {
+    const { data: u } = await sb.from('uplinks').select('name').eq('id', a.uplink_id).maybeSingle();
+    sfx.chime();
+    toast(`${agentName(a.user_id) || 'Un agent'} a exécuté ${a.cmd} sur « ${u?.name || 'uplink'} »`, 'ok', 12000);
+    const box = $('#uActLog');
+    if (box) { $('#uActEmpty')?.remove(); box.insertAdjacentHTML('afterbegin', actLogItem(a, u?.name || '—')); }
   })
   .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => loadAgents())
   .subscribe();

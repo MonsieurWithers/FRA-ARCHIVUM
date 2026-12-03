@@ -5,6 +5,7 @@ import { setupPlayerEvents } from './events.js';
 import { bindAudioButton, sfx } from './sound.js';
 import { startShell, drawWho } from './shell.js';
 import { createGlobe, markerCard, STATUS } from './globe.js';
+import { initConsole, updateConsoleProfile } from './console.js';
 
 let profile = await requireProfile();
 if (!profile) throw new Error('no profile');
@@ -19,6 +20,7 @@ const markSeen = (id) => { seen.add(id); localStorage.setItem(SEEN_KEY, JSON.str
 const markRead = (id) => { read.add(id); localStorage.setItem(READ_KEY, JSON.stringify([...read])); drawMsgCount(); };
 
 const shell = startShell(profile);
+initConsole(profile);
 if (profile.role === 'gm') $('#gmLink').classList.remove('hidden');
 $('#logout').onclick = logout;
 bindAudioButton($('#audioBtn'));
@@ -46,11 +48,12 @@ async function loadDocs() {
   const [{ data: docs, error }, { data: unl }] = await Promise.all([
     sb.from('documents').select('id,code,title,category,division,clearance,locked,published,sort_order,updated_at,created_at,doc_date,tags')
       .eq('published', true).order('sort_order').order('code'),
-    sb.from('document_unlocks').select('document_id').eq('user_id', profile.id),
+    sb.from('document_unlocks').select('document_id,degraded').eq('user_id', profile.id),
   ]);
   if (error) { toast(error.message, 'error'); return; }
   state.docs = docs || [];
-  state.unlocks = new Set((unl || []).map((u) => u.document_id));
+  state.unlocks = new Set((unl || []).filter((u) => !u.degraded).map((u) => u.document_id));
+  state.recovered = new Map((unl || []).filter((u) => u.degraded > 0).map((u) => [u.document_id, u.degraded]));
   if (!localStorage.getItem(SEEN_KEY)) state.docs.forEach((d) => markSeen(d.id)); // première visite : rien de "nouveau"
 }
 
@@ -170,10 +173,12 @@ function renderIndex() {
       (!state.onlyOpen || canRead(d)));
     $('#rows').innerHTML = list.length ? list.map((d) => {
       const ok = canRead(d);
+      const rec = !ok && state.recovered?.has(d.id);
       const status = ok
         ? (state.unlocks.has(d.id) ? '<span class="tag gold">Dérogation</span>' : '<span class="tag green">Autorisé</span>')
+        : rec ? `<span class="tag gold">Corrompu · ${100 - state.recovered.get(d.id)} %</span>`
         : (d.locked ? '<span class="tag red">Code requis</span>' : '<span class="tag red">Refusé</span>');
-      return `<tr class="doc ${ok ? '' : 'denied'} ${seen.has(d.id) ? '' : 'new'}" data-id="${d.id}">
+      return `<tr class="doc ${ok || rec ? '' : 'denied'} ${seen.has(d.id) ? '' : 'new'}" data-id="${d.id}">
         <td class="code">${esc(d.code || '—')}</td>
         <td class="title">${esc(d.title)}${d.division ? `<div class="dim" style="font-size:11.5px;font-weight:400">${esc(divisionName(d.division))}</div>` : ''}${(d.tags || []).length ? `<div>${tagChips(d.tags, true)}</div>` : ''}</td>
         <td class="hide-m muted">${esc(d.category || '')}</td>
@@ -205,6 +210,20 @@ async function renderDoc(id) {
   if (!doc) { view.innerHTML = '<div class="denied-box"><div class="big">Enregistrement introuvable</div><p>Ce dossier n\'existe pas ou a été retiré des archives.</p><a class="btn" href="#/archives">Retour au registre</a></div>'; return; }
   markSeen(doc.id);
   const { data: content } = await sb.from('document_contents').select('*').eq('document_id', id).maybeSingle();
+
+  if (!content && state.recovered?.has(id)) {
+    // dossier récupéré par uplink avec perte de données : version corrompue générée par le serveur
+    const { data: rec } = await sb.rpc('read_recovered_document', { p_doc: id });
+    if (rec) {
+      view.innerHTML = '';
+      setClassBanners(doc.clearance);
+      const wrap = h(`<div class="doc-wrap"><div class="doc-back"><div class="breadcrumb" style="margin:0">ARCHIVUM › <a href="#/archives">Archives</a> › ${esc(doc.code || '')}</div><a class="btn sm ghost" href="#/archives">← Registre</a></div></div>`);
+      wrap.append(buildSheet(doc, { summary: rec.summary, body: rec.body }, { viewer: profile, attachments: [], recovered: rec.integrity }));
+      view.append(wrap);
+      window.scrollTo(0, 0);
+      return;
+    }
+  }
 
   if (!content) {
     const lv = level(doc.clearance);
@@ -439,6 +458,7 @@ sb.channel('fra-player-' + profile.id)
     const changed = n.clearance !== profile.clearance;
     profile = { ...profile, ...n };
     drawWho(profile);
+    updateConsoleProfile(n);
     if (changed) { sfx.chime(); toast(`Habilitation mise à jour : niveau ${n.clearance} — ${level(n.clearance).name}`, 'ok', 8000); }
     refresh();
     if ((location.hash || '').startsWith('#/profil')) renderProfile();
