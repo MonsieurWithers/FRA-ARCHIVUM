@@ -154,20 +154,41 @@ export function renderBody(src = '') {
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<em>$2</em>');
   const lines = src.replace(/\r/g, '').split('\n');
-  let out = '', list = false, para = [], quote = [];
+  let out = '', list = null, para = [], quote = [], table = [], code = null;
   const flushQuote = () => { if (quote.length) { out += `<blockquote>${quote.map(inline).join('<br>')}</blockquote>`; quote = []; } };
-  const flushPara = () => { flushQuote(); if (para.length) { out += `<p>${para.map(inline).join('<br>')}</p>`; para = []; } };
-  const closeList = () => { if (list) { out += '</ul>'; list = false; } };
+  const flushTable = () => {
+    if (!table.length) return;
+    const rows = table.map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()));
+    const head = rows.length > 1 && rows[1].every((c) => /^:?-{2,}:?$/.test(c)) ? rows.shift() && rows.shift() && null : null;
+    const hdr = table.length > 1 && /^\s*\|?\s*:?-{2,}/.test(table[1]) ? table[0].trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()) : null;
+    out += `<div class="doc-table-wrap"><table class="doc-table">${hdr ? `<thead><tr>${hdr.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead>` : ''}<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    void head; table = [];
+  };
+  const flushPara = () => { flushQuote(); flushTable(); if (para.length) { out += `<p>${para.map(inline).join('<br>')}</p>`; para = []; } };
+  const closeList = () => { if (list) { out += `</${list}>`; list = null; } };
+  const openList = (kind) => { if (list !== kind) { closeList(); out += `<${kind}>`; list = kind; } };
   for (const raw of lines) {
-    const line = raw.trimEnd();
+    // bloc tapé à la machine : ``` ... ```
+    if (/^\s*```/.test(raw)) {
+      if (code === null) { flushPara(); closeList(); code = []; }
+      else { out += `<pre class="typed">${code.map((l) => inline(l).replace(/<\/?(strong|em)>/g, '')).join('\n')}</pre>`; code = null; }
+      continue;
+    }
+    if (code !== null) { code.push(raw.replace(/\s+$/, '')); continue; }
+    const line = raw.trimEnd().replace(/\\$/, '');
     if (!line.trim()) { flushPara(); closeList(); continue; }
     let m;
+    if (/^\s*\|.*\|\s*$/.test(line)) { flushQuote(); if (para.length) flushPara(); closeList(); table.push(line); continue; }
+    flushTable();
     if ((m = line.match(/^(#{1,3})\s+(.*)$/))) { flushPara(); closeList(); out += `<h${m[1].length + 1}>${inline(m[2])}</h${m[1].length + 1}>`; continue; }
     if (/^---+$/.test(line.trim())) { flushPara(); closeList(); out += '<hr>'; continue; }
-    if ((m = line.match(/^\s*[-•]\s+(.*)$/))) { flushPara(); if (!list) { out += '<ul>'; list = true; } out += `<li>${inline(m[1])}</li>`; continue; }
-    if ((m = line.match(/^>\s?(.*)$/))) { if (para.length) flushPara(); closeList(); quote.push(m[1]); continue; }
+    if ((m = line.match(/^\s{2,}[-•]\s+(.*)$/)) && list) { out += `<li class="sub">${inline(m[1])}</li>`; continue; }
+    if ((m = line.match(/^\s*[-•]\s+(.*)$/))) { flushPara(); if (list !== 'ol') openList('ul'); out += `<li${list === 'ol' ? ' class="sub"' : ''}>${inline(m[1])}</li>`; continue; }
+    if ((m = line.match(/^\s*(\d+)\.\s+(.*)$/))) { flushPara(); openList('ol'); out += `<li value="${m[1]}">${inline(m[2])}</li>`; continue; }
+    if ((m = line.match(/^>\s?(.*)$/))) { if (para.length) flushPara(); closeList(); quote.push(m[1].replace(/\\$/, '')); continue; }
     flushQuote(); closeList(); para.push(line);
   }
+  if (code !== null) out += `<pre class="typed">${code.map(inline).join('\n')}</pre>`;
   flushPara(); closeList();
   return out;
 }
