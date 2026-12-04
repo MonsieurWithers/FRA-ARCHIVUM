@@ -255,6 +255,13 @@ body.logon { background: #2b2b2b; padding-bottom: 22px; }
 .doc-body p { margin: 0 0 14px; }
 .doc-body ul { margin: 0 0 14px; padding-left: 28px; }
 .doc-body blockquote { margin: 0 0 14px 24px; padding: 8px 14px; border-left: 2px solid #111; background: rgba(0,0,0,.035); }
+.doc-body ol { margin: 0 0 14px; padding-left: 30px; }
+.doc-body li.sub { list-style: '– '; margin-left: 22px; }
+.doc-body pre.typed { font: 12.5px/1.5 'Courier New', Courier, monospace; color: #1a1a1a; margin: 0 0 16px; padding: 10px 0 10px 14px; border-left: 2px solid #999; white-space: pre; overflow-x: auto; background: transparent; }
+.doc-table-wrap { overflow-x: auto; margin: 0 0 16px; }
+.doc-table { border-collapse: collapse; width: 100%; font: 13px/1.45 var(--type); }
+.doc-table th, .doc-table td { border: 1px solid #555; padding: 5px 8px; text-align: left; vertical-align: top; }
+.doc-table th { background: rgba(0,0,0,.06); text-transform: uppercase; font-size: 11.5px; letter-spacing: .05em; }
 .doc-body hr { border: 0; border-top: 1px dashed #555; margin: 24px 0; }
 .redact { background: #000; color: #000; letter-spacing: -.1em; user-select: none; padding: 0 2px; }
 .handnote { font-family: 'Segoe Print', 'Bradley Hand', 'Comic Sans MS', cursive; color: #3a3a3a; padding: 0 3px; transform: rotate(-1deg); display: inline-block; }
