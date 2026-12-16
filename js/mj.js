@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { sb, requireProfile, logout, $, $$, h, esc, level, levelBadge, fmtDate, fmtSize, toast, kindFromMime, toEmail, signedUrl, setClassBanners, divisionName, parseTags, tagChips, docDate } from './core.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, LEVELS, CATEGORIES as BASE_CATEGORIES, DIVISIONS, AFFILIATIONS, MAX_AGENTS } from './config.js';
-import { EXTRA_CATEGORIES, FICHE_KINDS, GROUP_CATS, isFiche } from './core.js';
+import { EXTRA_CATEGORIES, FICHE_KINDS, GROUP_CATS, DIVISION_CATS, isFiche } from './core.js';
 const CATEGORIES = [...new Set([...BASE_CATEGORIES, ...EXTRA_CATEGORIES])];
 import { buildSheet, SIG_FONTS, signatureHtml } from './sheet.js';
 import { playEvent, HACK_PRESETS } from './events.js';
@@ -286,13 +286,13 @@ async function renderEditor(id) {
       $('#relBox').innerHTML = '<p class="help">Pour rattacher ce dossier à une aberration ou à un groupe d\'intérêt, exécutez d\'abord une fois le script <code>supabase/liens_install.sql</code> dans Supabase (SQL Editor), puis rechargez la page.</p>';
       return;
     }
-    const groups = [...FICHE_KINDS.map((k) => ({ label: k.label, cats: k.cats })), { label: "Groupes d'intérêt", cats: GROUP_CATS }];
+    const groups = [...FICHE_KINDS.map((k) => ({ label: k.label, cats: k.cats })), { label: "Groupes d'intérêt", cats: GROUP_CATS }, { label: 'Divisions', cats: DIVISION_CATS }];
     const fiches = (cats) => state.docs.filter((x) => x.id !== id && cats.includes(x.category));
     const any = groups.some((g) => fiches(g.cats).length);
     $('#relBox').innerHTML = (any ? groups.map((g) => {
       const l = fiches(g.cats); if (!l.length) return '';
       return `<div class="rel-group"><div class="label">${esc(g.label)}</div>${l.map((x) => `<label class="check"><input type="checkbox" data-rel="${x.id}" ${relSel.has(x.id) ? 'checked' : ''}> <span class="mono">${esc(x.code)}</span> — ${esc(x.title)}</label>`).join('')}</div>`;
-    }).join('') : '<p class="dim">Aucune fiche pour l\'instant. Créez un dossier de catégorie « Événement », « Entité », « Objet » ou « Groupe d\'intérêt » pour qu\'il apparaisse ici.</p>')
+    }).join('') : '<p class="dim">Aucune fiche pour l\'instant. Créez un dossier de catégorie « Événement », « Entité », « Objet », « Groupe d\'intérêt » ou « Division » pour qu\'il apparaisse ici.</p>')
       + `<p class="help">Cochez les fiches auxquelles ce dossier se rapporte : il apparaîtra dans leurs « Rapports liés ». ${isFiche($('#f_category')?.value || doc.category) ? 'Ce dossier est lui-même une fiche : les rapports qui lui sont rattachés s\'affichent sous elle.' : ''}</p>`;
     $$('#relBox [data-rel]').forEach((cb) => cb.onchange = () => { cb.checked ? relSel.add(cb.dataset.rel) : relSel.delete(cb.dataset.rel); });
   };

@@ -1,5 +1,5 @@
 import { sb, requireProfile, logout, $, $$, h, esc, level, levelBadge, fmtDate, toast, setClassBanners, divisionName, docDate, tagChips, signedUrl,
-  FICHE_KINDS, ficheKind, isGroup, isFiche, sectionOf, DIV_INFO } from './core.js';
+  FICHE_KINDS, ficheKind, isGroup, isFiche, isDivisionFile, sectionOf, DIV_INFO, DIV_DESC } from './core.js';
 import { LEVELS, DIVISIONS } from './config.js';
 import { buildSheet } from './sheet.js';
 import { setupPlayerEvents } from './events.js';
@@ -213,6 +213,13 @@ function renderGroups() {
 }
 
 // ---------- Vue : divisions ----------
+// dossiers « sur » une division : ses fiches (catégorie Division) et tout ce qui leur est rattaché
+function divisionFiles(code) {
+  const own = state.docs.filter((d) => isDivisionFile(d.category) && d.division === code);
+  const ids = new Set(own.map((d) => d.id));
+  const linked = state.docs.filter((d) => !ids.has(d.id) && (d.related || []).some((r) => ids.has(r)));
+  return [...own, ...linked];
+}
 function renderDivisions() {
   setNav('divisions');
   setClassBanners(profile.clearance);
@@ -220,12 +227,13 @@ function renderDivisions() {
     <div class="page-head">
       <div><div class="kicker">ARCHIVUM › Divisions</div><h1>Divisions de l'Agence</h1></div>
     </div>
+    <p class="lead">Organisation de la Federal Research Agency telle que définie par le Warden Act (1951).</p>
     <div class="div-list">${DIVISIONS.map((v) => {
-      const n = state.docs.filter((d) => d.division === v.code).length;
+      const n = divisionFiles(v.code).length;
       return `<a class="div-item" href="#/division/${v.code}">
         <span class="div-code">${esc(v.code)}</span>
         <span class="div-main"><b>${esc(v.name)}</b><span>${esc(DIV_INFO[v.code] || '')}</span></span>
-        <span class="div-count">${n} dossier${n > 1 ? 's' : ''}</span></a>`;
+        <span class="div-count">${n ? `${n} dossier${n > 1 ? 's' : ''}` : ''}</span></a>`;
     }).join('')}</div>`;
 }
 function renderDivision(code) {
@@ -233,14 +241,22 @@ function renderDivision(code) {
   setClassBanners(profile.clearance);
   const v = DIVISIONS.find((x) => x.code === code);
   if (!v) return renderDivisions();
-  const list = state.docs.filter((d) => d.division === code);
+  const d = DIV_DESC[v.code] || { text: DIV_INFO[v.code] || '', points: [] };
+  const files = divisionFiles(code);
   view.innerHTML = `
     <div class="page-head">
       <div><div class="kicker">ARCHIVUM › <a href="#/divisions">Divisions</a> › ${esc(v.code)}</div><h1>${esc(v.name)}</h1></div>
-      <div class="muted" style="font-size:12.5px">Responsable : ${esc(v.chief || '—')}</div>
     </div>
-    <p class="lead">${esc(DIV_INFO[v.code] || '')}</p>
-    ${docTable(list, { empty: 'Aucun dossier de cette division n\'est consultable.' })}`;
+    <div class="div-sheet">
+      <div class="div-text"><p>${esc(d.text)}</p></div>
+      <dl class="div-facts">
+        <dt>Sigle</dt><dd class="mono">${esc(v.code)}</dd>
+        <dt>Direction</dt><dd>${esc(v.chief || '—')}</dd>
+        ${d.points.length ? `<dt>Attributions</dt><dd><ul>${d.points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></dd>` : ''}
+      </dl>
+    </div>
+    <h2 class="section-title">Dossiers sur la division</h2>
+    ${docTable(files, { empty: 'Aucun dossier consultable sur cette division.' })}`;
   bindRows(view);
 }
 
@@ -315,6 +331,7 @@ function crumb(doc) {
 }
 function navFor(doc) {
   if (ficheKind(doc.category)) return 'aberrations';
+  if (isDivisionFile(doc.category)) return 'divisions';
   if (isGroup(doc.category)) return 'groupes';
   return 'divisions';
 }

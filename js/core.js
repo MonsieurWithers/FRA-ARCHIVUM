@@ -203,17 +203,20 @@ export const FICHE_KINDS = [
   { key: 'objets', label: 'Objets', one: 'Objet', cats: ['Objet', 'Artefact'] },
 ];
 export const GROUP_CATS = ["Groupe d'intérêt"];
-export const FICHE_CATS = [...FICHE_KINDS.flatMap((k) => k.cats), ...GROUP_CATS];
+export const DIVISION_CATS = ['Division'];
+export const FICHE_CATS = [...FICHE_KINDS.flatMap((k) => k.cats), ...GROUP_CATS, ...DIVISION_CATS];
 /** catégories ajoutées à celles de config.js (sans toucher à config.js) */
-export const EXTRA_CATEGORIES = ['Événement', 'Objet', "Groupe d'intérêt"];
+export const EXTRA_CATEGORIES = ['Événement', 'Objet', "Groupe d'intérêt", 'Division'];
 export const ficheKind = (cat) => FICHE_KINDS.find((k) => k.cats.includes(cat)) || null;
 export const isGroup = (cat) => GROUP_CATS.includes(cat);
 export const isFiche = (cat) => FICHE_CATS.includes(cat);
+export const isDivisionFile = (cat) => DIVISION_CATS.includes(cat);
 /** lien de retour logique vers la rubrique d'un dossier */
 export function sectionOf(doc) {
   const k = ficheKind(doc.category);
   if (k) return { href: `#/aberrations/${k.key}`, label: `Aberrations › ${k.label}` };
   if (isGroup(doc.category)) return { href: '#/groupes', label: "Groupes d'intérêt" };
+  if (isDivisionFile(doc.category) && doc.division) return { href: `#/division/${doc.division}`, label: `Divisions › ${doc.division}` };
   if (doc.division) return { href: `#/division/${doc.division}`, label: `Divisions › ${doc.division}` };
   return { href: '#/divisions', label: 'Divisions' };
 }
@@ -226,4 +229,36 @@ export const DIV_INFO = {
   DNP: "Gestion de la perception publique : récits de couverture, relations avec la presse, effacement des traces.",
   SAI: "Sécurité interne, contre-espionnage et enquêtes sur le personnel de l'Agence.",
   ADM: "Budget, logistique, archives et gestion du personnel.",
+};
+
+/** présentation détaillée des divisions (page de chaque division) */
+export const DIV_DESC = {
+  DIR: {
+    text: "Le Bureau du Directeur réunit le Directeur de l'Agence, son cabinet et le secrétariat général. Il fixe les priorités de l'Agence, arbitre entre les divisions et répartit les moyens. Il est le seul interlocuteur du comité de supervision prévu par le Warden Act et la seule autorité habilitée à classer un dossier au niveau OBSCURUM.",
+    points: ['Nomination des sous-directeurs', 'Classification OBSCURUM et déclassification', 'Relations avec le comité de supervision', 'Accords avec les autres agences fédérales'],
+  },
+  RES: {
+    text: "La Division de Recherche étudie les aberrations une fois qu'elles sont identifiées : elle les décrit, les classe, définit les protocoles de confinement et conduit les expériences autorisées. Elle administre les laboratoires et les sites d'observation de l'Agence, et rédige l'essentiel des fiches d'entités et d'objets.",
+    points: ['Classification des aberrations', 'Protocoles de confinement et d\'expérimentation', 'Laboratoires et sites d\'observation', 'Conseil scientifique auprès des autres divisions'],
+  },
+  OPS: {
+    text: "La Division Opérationnelle intervient sur le terrain lorsqu'une aberration menace des civils ou doit être confinée. Elle regroupe les agents armés, les équipes d'intervention et les moyens logistiques de terrain : transport, sécurisation de périmètre, évacuation.",
+    points: ['Interventions de confinement et de neutralisation', 'Sécurisation de périmètre et évacuation', 'Escorte des transferts d\'entités et d\'objets', 'Formation tactique des agents'],
+  },
+  DIA: {
+    text: "La Division des Investigations et Acquisitions examine les signalements, enquête sur place et recueille les témoignages. Lorsqu'une aberration est confirmée, elle organise son acquisition : saisie d'un objet, capture ou localisation d'une entité, récupération de documents.",
+    points: ['Traitement des signalements', 'Enquêtes de terrain et auditions de témoins', 'Acquisition d\'objets et d\'entités', 'Liaison avec les polices locales'],
+  },
+  DNP: {
+    text: "La Division de Désinformation et Narration Publique veille à ce qu'aucune aberration n'entre dans la connaissance publique. Elle prépare les récits de couverture, entretient des contacts dans la presse et l'édition, discrédite les témoins trop insistants et fait disparaître les traces matérielles.",
+    points: ['Récits de couverture', 'Relations avec la presse et l\'édition', 'Suivi des témoins civils', 'Effacement des traces'],
+  },
+  SAI: {
+    text: "La Division de la Sécurité et des Affaires Internes protège l'Agence contre les fuites, les infiltrations et ses propres agents. Elle délivre et retire les habilitations, enquête sur le personnel, surveille les communications et conduit le contre-espionnage. Les autres divisions la consultent rarement de leur plein gré.",
+    points: ['Habilitations et enquêtes de moralité', 'Contre-espionnage', 'Surveillance des communications internes', 'Enquêtes sur le personnel'],
+  },
+  ADM: {
+    text: "La Division Administrative fait fonctionner l'Agence au quotidien : budget, achats, logistique, gestion du personnel, archives. Elle tient le registre ARCHIVUM et assure la conservation des dossiers papier. Son budget n'apparaît dans aucun document public.",
+    points: ['Budget et achats', 'Gestion du personnel', 'Archives et registre ARCHIVUM', 'Logistique et bâtiments'],
+  },
 };
