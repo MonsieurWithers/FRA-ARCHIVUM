@@ -821,3 +821,12 @@ body.logon { background: #0a0a0b; }
 .sheet .doc-table td { color: inherit; border-color: #555 !important; }
 .sheet .doc-table { font: 13px/1.45 var(--type); border-top: 0; }
 .sheet .doc-table th, .sheet .doc-table td { border: 1px solid #555 !important; padding: 5px 8px; }
+/* page d'une division */
+.div-sheet { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 40px; margin: 0 0 34px; }
+.div-text p { margin: 0; font-size: 15.5px; line-height: 1.75; color: var(--ink); max-width: 720px; }
+.div-facts { margin: 0; display: grid; grid-template-columns: 96px 1fr; gap: 10px 14px; border-left: 1px solid var(--line2); padding-left: 22px; font-size: 13px; }
+.div-facts dt { color: var(--ink3); text-transform: uppercase; letter-spacing: .14em; font-size: 10.5px; padding-top: 2px; }
+.div-facts dd { margin: 0; color: var(--ink); }
+.div-facts ul { margin: 0; padding-left: 16px; } .div-facts li { margin: 0 0 4px; color: var(--ink2); }
+.section-title { font-weight: 500; font-size: 11px; letter-spacing: .24em; text-transform: uppercase; color: var(--ink3); margin: 0 0 10px; }
+@media (max-width: 1000px) { .div-sheet { grid-template-columns: 1fr; } .div-facts { border-left: 0; padding-left: 0; } }
