@@ -11,11 +11,13 @@ const dismissed = new Set(JSON.parse(sessionStorage.getItem(DISMISSED_KEY) || '[
 const remember = (id) => { dismissed.add(id); sessionStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed])); };
 
 let respondFn = async () => {};
+let me = null;
 
 // ---------------------------------------------------------------------
 //  Abonnement côté joueur
 // ---------------------------------------------------------------------
 export async function setupPlayerEvents(profile) {
+  me = profile;
   respondFn = async (ev, success, data = {}) => {
     const { error } = await sb.rpc('respond_event', { p_event: ev.id, p_success: success, p_data: data });
     if (error) console.warn(error);
@@ -31,7 +33,7 @@ export async function setupPlayerEvents(profile) {
   const pending = (evs || []).filter((e) => !answered.has(e.id) && !dismissed.has(e.id));
   const lastAlert = [...pending].reverse().find((e) => e.type === 'alert' && !alertExpired(e));
   if (lastAlert) playEvent(lastAlert);
-  pending.filter((e) => ['transmission', 'hack', 'decrypt'].includes(e.type)).forEach((e) => playEvent(e));
+  pending.filter((e) => ['transmission', 'hack', 'coop'].includes(e.type)).forEach((e) => playEvent(e));
 
   sb.channel('fra-events-' + profile.id)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'events' }, ({ eventType, new: n, old: o }) => {
@@ -56,7 +58,9 @@ export function playEvent(ev, opts = {}) {
     if (shown.has(ev.id)) return;
     shown.add(ev.id);
   }
-  ev = { ...ev, _preview: !!opts.preview };
+  ev = { ...ev, _preview: !!opts.preview, _role: opts.role };
+  // piratage coopératif : seuls les participants désignés le reçoivent
+  if (ev.type === 'coop' && !ev._preview && me && !(ev.payload?.participants || []).includes(me.id)) return;
   switch (ev.type) {
     case 'notice': sfx.chime(); toast(ev.payload?.message || 'Notification', 'info', 7000); break;
     case 'alert': showAlert(ev); break;
@@ -74,7 +78,7 @@ export function closeEvent(id) {
 function next() {
   if (current || !queue.length) return;
   const ev = queue.shift();
-  const builders = { transmission: buildTransmission, hack: buildHack, decrypt: buildDecrypt };
+  const builders = { transmission: buildTransmission, hack: buildHack, coop: buildCoop };
   const build = builders[ev.type];
   if (!build) return next();
   const overlay = h('<div class="ev-overlay"></div>');
@@ -352,107 +356,229 @@ function buildHack(ev, overlay, { respond, close }) {
 }
 
 // ---------------------------------------------------------------------
-//  DÉCRYPTAGE
+//  PIRATAGE COOPÉRATIF (opérateur + analystes, informations partagées)
 // ---------------------------------------------------------------------
-const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-const strip = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
-const shiftText = (s, k) => strip(s).replace(/[a-z]/gi, (c) => {
-  const up = c === c.toUpperCase();
-  const i = (ALPHA.indexOf(c.toUpperCase()) + k + 26 * 10) % 26;
-  return up ? ALPHA[i] : ALPHA[i].toLowerCase();
-});
+// Tous les joueurs génèrent la même énigme à partir de la graine envoyée par le MJ.
+// La progression est synchronisée par un canal de diffusion temps réel.
 
-function buildDecrypt(ev, overlay, { respond, close }) {
+/** Générateur pseudo-aléatoire reproductible */
+function seeded(seed) {
+  let a = (seed >>> 0) || 1;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const shuffleR = (arr, r) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
+
+// 16 symboles faciles à décrire à l'oral : 4 formes x 4 marques
+const SHAPES = ['cercle', 'triangle', 'carré', 'losange'];
+const MARKS = ['vide', 'point', 'croix', 'deux traits'];
+export const GLYPH_COUNT = 16;
+export function glyphName(i) { return `${SHAPES[i % 4]} ${MARKS[Math.floor(i / 4) % 4]}`; }
+export function glyphSvg(i, size = 48) {
+  const shape = i % 4, mark = Math.floor(i / 4) % 4;
+  const shp = [
+    '<circle cx="24" cy="24" r="17"/>',
+    '<path d="M24 6 L42 38 L6 38 Z"/>',
+    '<rect x="8" y="8" width="32" height="32"/>',
+    '<path d="M24 4 L44 24 L24 44 L4 24 Z"/>',
+  ][shape];
+  const cy = shape === 1 ? 28 : 24;
+  const mk = [
+    '',
+    `<circle cx="24" cy="${cy}" r="3.6" fill="currentColor" stroke="none"/>`,
+    `<path d="M24 ${cy - 7}V${cy + 7}M17 ${cy}H31"/>`,
+    `<path d="M16 ${cy - 3.5}H32M16 ${cy + 3.5}H32"/>`,
+  ][mark];
+  return `<svg class="glyph" viewBox="0 0 48 48" width="${size}" height="${size}" aria-label="${glyphName(i)}"><g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round">${shp}${mk}</g></svg>`;
+}
+
+const KEYS = ['K-2', 'K-7', 'M-4', 'R-9', 'S-1', 'T-5', 'V-3', 'X-8', 'Z-6', 'B-1'];
+
+/** Énigme complète, identique sur tous les écrans */
+export function coopPuzzle(p) {
+  const r = seeded(Number(p.seed) || 1);
+  const L = Math.max(3, Math.min(6, Number(p.symbols) || 4));
+  const nLayers = Math.max(1, Math.min(5, Number(p.layers) || 3));
+  const keys = shuffleR(KEYS.slice(), r).slice(0, Math.max(6, nLayers + 3));
+  const tables = keys.map((key) => ({ key, map: Array.from({ length: GLYPH_COUNT }, () => Math.floor(r() * 10)) }));
+  const used = shuffleR(tables.slice(), r).slice(0, nLayers);
+  const layers = used.map((t) => {
+    const seq = Array.from({ length: L }, () => Math.floor(r() * GLYPH_COUNT));
+    return { key: t.key, seq, answer: seq.map((g) => t.map[g]).join('') };
+  });
+  return { tables, layers, L };
+}
+
+function buildCoop(ev, overlay, { respond, close }) {
   const p = ev.payload || {};
-  const text = String(p.text || '');
-  const mode = p.mode === 'puzzle' ? 'puzzle' : 'cinematic';
-  const box = h(`
-    <div class="ev-box">
-      <div class="ev-head">⌬ ${esc(p.title || 'Décryptage en cours')}</div>
-      <div class="ev-content"><div class="dec-text"></div><div class="dec-extra"></div></div>
-      <div class="ev-foot"></div>
-    </div>`);
-  overlay.append(box);
-  const out = box.querySelector('.dec-text');
-  const extra = box.querySelector('.dec-extra');
-  const foot = box.querySelector('.ev-foot');
-  let timer = null;
+  const puz = coopPuzzle(p);
+  const parts = (p.participants && p.participants.length) ? p.participants : ['apercu'];
+  const names = p.names || {};
+  const nm = (id) => names[id] || 'Agent';
+  const operator = p.operator || parts[0];
+  const role = ev._role || (me && me.id === operator ? 'operator' : 'analyst');
+  const analysts = parts.filter((id) => id !== operator);
+  const solo = !ev._preview && analysts.length === 0; // un seul participant : il a tout
+  const myIdx = Math.max(0, analysts.indexOf(me?.id));
+  const myTables = (role === 'analyst' || solo)
+    ? puz.tables.filter((_, i) => solo || analysts.length <= 1 || i % analysts.length === myIdx)
+    : [];
+  const limit = Math.max(30, Number(p.time_limit) || 180);
+  const pen = Math.max(0, Number(p.penalty) || 15);
+  const t0 = ev._preview ? Date.now() : new Date(ev.created_at).getTime();
+  const st = { layer: 0, penalty: 0, errors: 0, over: false, buf: '' };
 
-  if (mode === 'cinematic') {
-    const dur = Math.max(3, Number(p.duration || 12)) * 1000;
-    const NOISE = '█▓▒░#%&@$*/\\<>01';
-    const t0 = Date.now();
-    const order = shuffle([...text.keys()].filter((i) => !/\s/.test(text[i])));
-    const revealAt = new Map(order.map((idx, n) => [idx, (n / order.length) * dur]));
-    const btn = h('<button class="btn primary" disabled>Fermer</button>');
-    foot.append(btn);
-    timer = setInterval(() => {
-      const el = Date.now() - t0;
-      out.innerHTML = [...text].map((c, i) => {
-        if (/\s/.test(c)) return c;
-        return el >= revealAt.get(i) ? esc(c) : `<span class="s">${esc(NOISE[Math.floor(Math.random() * NOISE.length)])}</span>`;
-      }).join('');
-      if (Math.random() < 0.3) sfx.tick();
-      if (el >= dur) {
-        clearInterval(timer); out.textContent = text; sfx.success();
-        btn.disabled = false;
-      }
-    }, 60);
-    btn.onclick = async () => { btn.disabled = true; await respond(true, { mode }); close(); };
-    return () => clearInterval(timer);
+  // ---------- Canal temps réel ----------
+  let ch = null;
+  const send = (m) => { if (ch) ch.send({ type: 'broadcast', event: 'act', payload: { ...m, from: me?.id } }); };
+  if (!ev._preview) {
+    ch = sb.channel(`coop-${ev.id}`, { config: { broadcast: { self: false } } });
+    ch.on('broadcast', { event: 'act' }, ({ payload: m }) => onMsg(m))
+      .subscribe((s) => { if (s === 'SUBSCRIBED') send({ t: 'sync?' }); });
   }
 
-  // Mode puzzle : chiffre de César, trouver le bon décalage
-  const key = Number(p.shift) > 0 ? Number(p.shift) % 26 : 1 + Math.floor(Math.random() * 25);
-  const cipher = shiftText(text, key);
-  let offset = 0;
-  let attempts = Number(p.attempts || 3);
-  extra.innerHTML = `
-    <div class="dec-dial">
-      <button class="btn" data-d="-1">◄</button>
-      <div><div class="label" style="text-align:center">Clé</div><div class="val">00</div></div>
-      <button class="btn" data-d="1">►</button>
-    </div>
-    <div class="dec-alpha"></div>
-    ${p.hint ? `<div class="dec-hint">Indice : ${esc(p.hint)}</div>` : ''}
-    <div class="dec-hint" data-att></div>`;
-  const val = extra.querySelector('.val');
-  const alpha = extra.querySelector('.dec-alpha');
-  const att = extra.querySelector('[data-att]');
-  const draw = () => {
-    out.textContent = shiftText(cipher, -offset);
-    val.textContent = String(offset).padStart(2, '0');
-    alpha.innerHTML = [...ALPHA].map((c, i) => `${c}→<b>${ALPHA[(i - offset + 26) % 26]}</b>`).join(' ');
-    att.textContent = `Validations restantes : ${attempts}`;
+  // ---------- Interface ----------
+  const box = h(`
+    <div class="ev-box coop" style="max-width:${role === 'operator' && !solo ? 760 : 980}px">
+      <div class="ev-head">▣ ${esc(p.title || 'Intrusion coordonnée')} · ${role === 'operator' ? 'TERMINAL OPÉRATEUR' : 'TERMINAL ANALYSTE'}<span class="hack-timer" data-timer></span></div>
+      <div class="ev-content">
+        <div class="coop-top">
+          <div>CIBLE : ${esc(p.target_name || 'SERVEUR NON IDENTIFIÉ')}</div>
+          <div class="coop-progress" data-progress></div>
+        </div>
+        <div data-main></div>
+        <div class="coop-log" data-log></div>
+      </div>
+      <div class="ev-foot"><span class="coop-team">${role === 'operator'
+        ? (analysts.length ? `Analystes : ${analysts.map((id) => esc(nm(id))).join(', ')}` : (ev._preview ? 'Aperçu MJ' : 'Mode solo'))
+        : `Opérateur : ${esc(nm(operator))}`}</span><button class="btn sm ghost" data-quit>Quitter</button></div>
+    </div>`);
+  overlay.append(box);
+  const $m = box.querySelector('[data-main]');
+  const logEl = box.querySelector('[data-log]');
+  const addLog = (t) => { logEl.prepend(h(`<div>&gt; ${esc(t)}</div>`)); while (logEl.children.length > 6) logEl.lastChild.remove(); };
+
+  const drawProgress = () => {
+    box.querySelector('[data-progress]').innerHTML = puz.layers.map((_, i) =>
+      `<span class="${i < st.layer ? 'ok' : i === st.layer ? 'cur' : ''}">COUCHE ${i + 1}</span>`).join('');
   };
-  draw();
-  const move = (d) => { offset = (offset + d + 26) % 26; sfx.key(); draw(); };
-  extra.querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => move(+b.dataset.d)));
-  const onKey = (e) => { if (e.key === 'ArrowLeft') move(-1); if (e.key === 'ArrowRight') move(1); };
+
+  const tablesHtml = (list) => `<div class="coop-tables">${list.map((t) => `
+    <div class="coop-table"><div class="k">TABLE ${esc(t.key)}</div>
+      <div class="rows">${t.map.map((d, g) => `<div class="r">${glyphSvg(g, 26)}<b>${d}</b></div>`).join('')}</div>
+    </div>`).join('')}</div>`;
+
+  function drawOperator() {
+    const L = puz.layers[st.layer];
+    if (!L) return;
+    $m.innerHTML = `
+      <div class="coop-layer">COUCHE ${st.layer + 1}/${puz.layers.length} · CLÉ DE SESSION : <b>${esc(L.key)}</b></div>
+      <div class="coop-glyphs">${L.seq.map((g, i) => `<div class="g">${glyphSvg(g, 58)}<span>${i + 1}</span></div>`).join('')}</div>
+      <div class="coop-slots">${Array.from({ length: puz.L }, (_, i) => `<span>${st.buf[i] ?? ''}</span>`).join('')}</div>
+      <div class="coop-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '⌫', 0, '⏎'].map((k) =>
+        `<button type="button" data-k="${k}" class="${k === '⏎' ? 'go' : ''}">${k === '⏎' ? 'TRANSMETTRE' : k}</button>`).join('')}</div>
+      <p class="coop-hint">${solo ? 'Mode solo : les tables sont ci-dessous.' : 'Les analystes détiennent les tables de chiffrement. Donnez-leur la clé de session et décrivez les symboles dans l\'ordre.'}</p>
+      ${solo || ev._preview ? `<details class="coop-peek" ${solo ? 'open' : ''}><summary>${solo ? 'Tables de chiffrement' : 'Tables (visible en aperçu MJ uniquement)'}</summary>${tablesHtml(puz.tables)}</details>` : ''}`;
+  }
+  function drawAnalyst() {
+    $m.innerHTML = `
+      <p class="coop-hint" style="margin-top:0">L'opérateur <b>${esc(nm(operator))}</b> voit les symboles et la clé de session. Vous détenez ${myTables.length} table(s) de chiffrement : trouvez la bonne, puis dictez-lui les chiffres.</p>
+      ${tablesHtml(ev._preview && !myTables.length ? puz.tables.slice(0, 3) : myTables)}`;
+  }
+  const draw = () => { drawProgress(); if (role === 'operator') drawOperator(); else if (!$m.children.length) drawAnalyst(); };
+
+  // ---------- Règles ----------
+  function solveLayer() {
+    const n = st.layer;
+    st.layer++; st.buf = '';
+    addLog(`Couche ${n + 1} franchie.`); sfx.success();
+    send({ t: 'solve', layer: n });
+    if (st.layer >= puz.layers.length) { send({ t: 'done' }); return finish(true); }
+    draw();
+  }
+  function reject() {
+    st.penalty += pen; st.errors++; st.buf = '';
+    addLog(`Code rejeté — pénalité de ${pen} s.`); sfx.error();
+    box.classList.add('shake'); setTimeout(() => box.classList.remove('shake'), 400);
+    send({ t: 'err', layer: st.layer, penalty: st.penalty, errors: st.errors });
+    draw();
+  }
+  function onMsg(m) {
+    if (st.over || !m) return;
+    if (m.t === 'solve' && m.layer >= st.layer) {
+      st.layer = m.layer + 1; addLog(`Couche ${m.layer + 1} franchie.`); sfx.success();
+      if (st.layer >= puz.layers.length) return finish(true);
+      draw();
+    } else if (m.t === 'err') {
+      st.penalty = Math.max(st.penalty + pen, m.penalty || 0); st.errors = Math.max(st.errors + 1, m.errors || 0);
+      addLog(`Code rejeté par le serveur — pénalité de ${pen} s.`); sfx.error();
+      box.classList.add('shake'); setTimeout(() => box.classList.remove('shake'), 400);
+    } else if (m.t === 'sync?' && role === 'operator') {
+      send({ t: 'state', layer: st.layer, penalty: st.penalty, errors: st.errors });
+    } else if (m.t === 'state') {
+      if (m.layer > st.layer) st.layer = m.layer;
+      if (m.penalty > st.penalty) { st.penalty = m.penalty; st.errors = m.errors; }
+      draw();
+    } else if (m.t === 'done') finish(true);
+    else if (m.t === 'fail') finish(false);
+  }
+
+  box.addEventListener('click', (e) => {
+    const k = e.target.closest('[data-k]'); if (!k || st.over || role !== 'operator') return;
+    press(k.dataset.k);
+  });
+  const press = (k) => {
+    if (k === '⌫') st.buf = st.buf.slice(0, -1);
+    else if (k === '⏎') {
+      if (st.buf.length < puz.L) { addLog('Code incomplet.'); return; }
+      return st.buf === puz.layers[st.layer].answer ? solveLayer() : reject();
+    } else if (st.buf.length < puz.L) { st.buf += k; sfx.key(); }
+    drawOperator();
+  };
+  const onKey = (e) => {
+    if (st.over || role !== 'operator') return;
+    if (/^[0-9]$/.test(e.key)) press(e.key);
+    else if (e.key === 'Backspace') press('⌫');
+    else if (e.key === 'Enter') press('⏎');
+  };
   window.addEventListener('keydown', onKey);
 
-  const validate = h('<button class="btn primary">Valider la clé</button>');
-  const quit = h('<button class="btn ghost">Abandonner</button>');
-  foot.append(quit, validate);
-  const finish = async (success) => {
+  // ---------- Chrono ----------
+  const tEl = box.querySelector('[data-timer]');
+  const tick = () => {
+    if (st.over) return;
+    const left = Math.max(0, Math.ceil(limit - (Date.now() - t0) / 1000 - st.penalty));
+    tEl.textContent = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
+    tEl.classList.toggle('low', left <= 20);
+    if (left <= 0) { send({ t: 'fail' }); finish(false); }
+  };
+  const timer = setInterval(tick, 250);
+
+  async function finish(success) {
+    if (st.over) return;
+    st.over = true; clearInterval(timer); tick();
     window.removeEventListener('keydown', onKey);
-    extra.innerHTML = `<div class="hack-result" style="color:${success ? 'var(--green)' : 'var(--red2)'}">${success ? 'DÉCRYPTAGE RÉUSSI' : 'SÉQUENCE CORROMPUE'}</div>
-      ${success && p.success_message ? `<div style="text-align:center">${esc(p.success_message)}</div>` : ''}`;
-    if (success) out.textContent = text; else out.textContent = cipher;
+    if (success) { st.layer = puz.layers.length; drawProgress(); }
     success ? sfx.success() : sfx.error();
-    foot.innerHTML = '';
-    const c = h('<button class="btn primary">Fermer</button>');
-    foot.append(c);
-    await respond(success, { mode, key, attempts_left: attempts });
-    c.onclick = () => close();
+    $m.innerHTML = `
+      <div class="hack-result" style="color:${success ? '#7fe0a6' : '#ff7a6e'}">${success ? 'ACCÈS AUTORISÉ' : 'INTRUSION DÉTECTÉE'}</div>
+      <div style="text-align:center;white-space:pre-wrap">${esc(success ? (p.success_message || 'Toutes les couches de sécurité ont été franchies.') : (p.fail_message || 'Le serveur a coupé la liaison.'))}</div>
+      ${success && p.reward_document && !ev._preview ? '<div style="text-align:center;margin-top:12px">&gt; Accès dérogatoire accordé. Consultez les archives.</div>' : ''}`;
+    const q = box.querySelector('[data-quit]'); q.textContent = 'Fermer'; q.onclick = () => close();
+    await respond(success, { role, errors: st.errors, layers: st.layer, seconds: Math.round((Date.now() - t0) / 1000) });
+    setTimeout(() => { if (ch) sb.removeChannel(ch); }, 4000);
+  }
+
+  box.querySelector('[data-quit]').onclick = () => {
+    if (st.over || ev._preview) return close();
+    if (confirm('Quitter le terminal ? L\'équipe continuera sans vous.')) close();
   };
-  validate.onclick = () => {
-    if (offset === key) return finish(true);
-    attempts--; sfx.error();
-    toast('Clé incorrecte.', 'error', 2000);
-    if (attempts <= 0) return finish(false);
-    draw();
-  };
-  quit.onclick = () => (ev._preview ? close() : finish(false));
-  return () => window.removeEventListener('keydown', onKey);
+
+  draw(); tick();
+  if (role === 'analyst') addLog('En attente des instructions de l\'opérateur.');
+  return () => { clearInterval(timer); window.removeEventListener('keydown', onKey); if (ch && !st.over) sb.removeChannel(ch); };
 }

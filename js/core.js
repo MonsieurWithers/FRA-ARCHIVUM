@@ -192,3 +192,38 @@ export function renderBody(src = '') {
   flushPara(); closeList();
   return out;
 }
+
+// =====================================================================
+//  Classement : aberrations, groupes d'intérêt, divisions
+// =====================================================================
+/** Types de fiches d'aberration (onglets) et catégories de dossier correspondantes */
+export const FICHE_KINDS = [
+  { key: 'evenements', label: 'Événements', one: 'Événement', cats: ['Événement'] },
+  { key: 'entites', label: 'Entités', one: 'Entité', cats: ['Entité'] },
+  { key: 'objets', label: 'Objets', one: 'Objet', cats: ['Objet', 'Artefact'] },
+];
+export const GROUP_CATS = ["Groupe d'intérêt"];
+export const FICHE_CATS = [...FICHE_KINDS.flatMap((k) => k.cats), ...GROUP_CATS];
+/** catégories ajoutées à celles de config.js (sans toucher à config.js) */
+export const EXTRA_CATEGORIES = ['Événement', 'Objet', "Groupe d'intérêt"];
+export const ficheKind = (cat) => FICHE_KINDS.find((k) => k.cats.includes(cat)) || null;
+export const isGroup = (cat) => GROUP_CATS.includes(cat);
+export const isFiche = (cat) => FICHE_CATS.includes(cat);
+/** lien de retour logique vers la rubrique d'un dossier */
+export function sectionOf(doc) {
+  const k = ficheKind(doc.category);
+  if (k) return { href: `#/aberrations/${k.key}`, label: `Aberrations › ${k.label}` };
+  if (isGroup(doc.category)) return { href: '#/groupes', label: "Groupes d'intérêt" };
+  if (doc.division) return { href: `#/division/${doc.division}`, label: `Divisions › ${doc.division}` };
+  return { href: '#/divisions', label: 'Divisions' };
+}
+/** présentation des divisions (texte affiché aux agents) */
+export const DIV_INFO = {
+  DIR: "Direction générale de l'Agence. Fixe les priorités, arbitre entre les divisions et rend compte au seul comité de supervision prévu par le Warden Act.",
+  RES: "Étude, classification et confinement des aberrations. Laboratoires, sites d'observation et protocoles d'expérimentation.",
+  OPS: "Interventions sur le terrain : confinement, neutralisation, évacuation. Agents armés et équipes d'appui.",
+  DIA: "Enquêtes sur les signalements, collecte de témoignages et acquisition des objets et des entités.",
+  DNP: "Gestion de la perception publique : récits de couverture, relations avec la presse, effacement des traces.",
+  SAI: "Sécurité interne, contre-espionnage et enquêtes sur le personnel de l'Agence.",
+  ADM: "Budget, logistique, archives et gestion du personnel.",
+};

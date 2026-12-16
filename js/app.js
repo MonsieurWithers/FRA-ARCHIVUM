@@ -1,4 +1,5 @@
-import { sb, requireProfile, logout, $, $$, h, esc, level, levelBadge, fmtDate, toast, setClassBanners, divisionName, docDate, tagChips, signedUrl } from './core.js';
+import { sb, requireProfile, logout, $, $$, h, esc, level, levelBadge, fmtDate, toast, setClassBanners, divisionName, docDate, tagChips, signedUrl,
+  FICHE_KINDS, ficheKind, isGroup, isFiche, sectionOf, DIV_INFO } from './core.js';
 import { LEVELS, DIVISIONS } from './config.js';
 import { buildSheet } from './sheet.js';
 import { setupPlayerEvents } from './events.js';
@@ -44,10 +45,20 @@ presence.subscribe(async (status) => {
 });
 
 // ---------- Données ----------
+const DOC_COLS = 'id,code,title,category,division,clearance,locked,published,sort_order,updated_at,created_at,doc_date,tags';
+let hasRelated = true;
+async function loadDocList() {
+  const run = (cols) => sb.from('documents').select(cols).eq('published', true).order('sort_order').order('code');
+  if (hasRelated) {
+    const r = await run(DOC_COLS + ',related');
+    if (!r.error) return r;
+    hasRelated = false;   // script liens_install.sql pas encore exécuté : on continue sans les rattachements
+  }
+  return run(DOC_COLS);
+}
 async function loadDocs() {
   const [{ data: docs, error }, { data: unl }] = await Promise.all([
-    sb.from('documents').select('id,code,title,category,division,clearance,locked,published,sort_order,updated_at,created_at,doc_date,tags')
-      .eq('published', true).order('sort_order').order('code'),
+    loadDocList(),
     sb.from('document_unlocks').select('document_id,degraded').eq('user_id', profile.id),
   ]);
   if (error) { toast(error.message, 'error'); return; }
@@ -129,15 +140,119 @@ function renderHome() {
   });
 }
 
-// ---------- Vue : archives ----------
+// ---------- Lignes de dossiers (partagées par toutes les listes) ----------
+const linkedTo = (id) => state.docs.filter((d) => (d.related || []).includes(id));
+function accessTag(d) {
+  const ok = canRead(d);
+  const rec = !ok && state.recovered?.has(d.id);
+  return ok
+    ? (state.unlocks.has(d.id) ? '<span class="tag gold">Dérogation</span>' : '<span class="tag green">Autorisé</span>')
+    : rec ? `<span class="tag gold">Corrompu · ${100 - state.recovered.get(d.id)} %</span>`
+    : (d.locked ? '<span class="tag red">Code requis</span>' : '<span class="tag red">Refusé</span>');
+}
+function docRows(list, { links = false, cat = true, empty = 'Aucun enregistrement.' } = {}) {
+  const cols = 4 + (links ? 1 : 0) + (cat ? 1 : 0);
+  if (!list.length) return `<tr><td colspan="${cols}" class="empty">${empty}</td></tr>`;
+  return list.map((d) => {
+    const ok = canRead(d), rec = !ok && state.recovered?.has(d.id);
+    const n = links ? linkedTo(d.id).length : 0;
+    return `<tr class="doc ${ok || rec ? '' : 'denied'} ${seen.has(d.id) ? '' : 'new'}" data-id="${d.id}">
+      <td class="code">${esc(d.code || '—')}</td>
+      <td class="title">${esc(d.title)}${!links && d.division ? `<div class="dim" style="font-size:11.5px;font-weight:400">${esc(divisionName(d.division))}</div>` : ''}${(d.tags || []).length ? `<div>${tagChips(d.tags, true)}</div>` : ''}</td>
+      ${cat ? `<td class="hide-m muted">${esc(d.category || '')}</td>` : ''}
+      <td>${levelBadge(d.clearance)}</td>
+      ${links ? `<td class="hide-m mono muted" style="font-size:12px">${n ? `${n} rapport${n > 1 ? 's' : ''}` : '—'}</td>` : `<td class="hide-m muted mono" style="font-size:12px">${fmtDate(docDate(d))}</td>`}
+      <td class="hide-m">${accessTag(d)}</td></tr>`;
+  }).join('');
+}
+function docTable(list, opts = {}) {
+  const { links = false, cat = true } = opts;
+  return `<div class="table-frame"><table class="doc-table">
+    <thead><tr><th>Référence</th><th>${links ? 'Désignation' : 'Objet'}</th>${cat ? '<th class="hide-m">Catégorie</th>' : ''}<th>Classification</th><th class="hide-m">${links ? 'Rapports' : 'Date'}</th><th class="hide-m">Accès</th></tr></thead>
+    <tbody class="rows">${docRows(list, opts)}</tbody></table></div>`;
+}
+function bindRows(root) {
+  root.addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-id]'); if (tr && !e.target.closest('.tagchip')) location.hash = `#/doc/${tr.dataset.id}`;
+  });
+}
+
+// ---------- Vue : aberrations ----------
+function renderAberrations(key) {
+  const kind = FICHE_KINDS.find((k) => k.key === key) || FICHE_KINDS[0];
+  setNav('aberrations');
+  setClassBanners(profile.clearance);
+  const list = state.docs.filter((d) => kind.cats.includes(d.category));
+  view.innerHTML = `
+    <div class="page-head">
+      <div><div class="kicker">ARCHIVUM › Aberrations</div><h1>Aberrations</h1></div>
+      <div class="muted" style="font-size:12.5px">Votre habilitation : ${levelBadge(profile.clearance)}</div>
+    </div>
+    <nav class="tabs">${FICHE_KINDS.map((k) => {
+      const n = state.docs.filter((d) => k.cats.includes(d.category)).length;
+      return `<a href="#/aberrations/${k.key}" class="${k.key === kind.key ? 'on' : ''}">${esc(k.label)}<span>${n}</span></a>`;
+    }).join('')}</nav>
+    <p class="lead">${{ evenements: 'Phénomènes et incidents répertoriés par l\'Agence.', entites: 'Êtres anormaux identifiés, observés ou confinés.', objets: 'Objets anormaux saisis, étudiés ou recherchés.' }[kind.key]}</p>
+    ${docTable(list, { links: true, cat: false, empty: `Aucune fiche « ${kind.one} » n'est consultable.` })}`;
+  bindRows(view);
+}
+
+// ---------- Vue : groupes d'intérêt ----------
+function renderGroups() {
+  setNav('groupes');
+  setClassBanners(profile.clearance);
+  const list = state.docs.filter((d) => isGroup(d.category));
+  view.innerHTML = `
+    <div class="page-head">
+      <div><div class="kicker">ARCHIVUM › Groupes d'intérêt</div><h1>Groupes d'intérêt</h1></div>
+      <div class="muted" style="font-size:12.5px">Votre habilitation : ${levelBadge(profile.clearance)}</div>
+    </div>
+    <p class="lead">Organisations, cultes, agences et individus dont les activités recoupent celles de l'Agence.</p>
+    ${docTable(list, { links: true, cat: false, empty: 'Aucun groupe d\'intérêt n\'est consultable.' })}`;
+  bindRows(view);
+}
+
+// ---------- Vue : divisions ----------
+function renderDivisions() {
+  setNav('divisions');
+  setClassBanners(profile.clearance);
+  view.innerHTML = `
+    <div class="page-head">
+      <div><div class="kicker">ARCHIVUM › Divisions</div><h1>Divisions de l'Agence</h1></div>
+    </div>
+    <div class="div-list">${DIVISIONS.map((v) => {
+      const n = state.docs.filter((d) => d.division === v.code).length;
+      return `<a class="div-item" href="#/division/${v.code}">
+        <span class="div-code">${esc(v.code)}</span>
+        <span class="div-main"><b>${esc(v.name)}</b><span>${esc(DIV_INFO[v.code] || '')}</span></span>
+        <span class="div-count">${n} dossier${n > 1 ? 's' : ''}</span></a>`;
+    }).join('')}</div>`;
+}
+function renderDivision(code) {
+  setNav('divisions');
+  setClassBanners(profile.clearance);
+  const v = DIVISIONS.find((x) => x.code === code);
+  if (!v) return renderDivisions();
+  const list = state.docs.filter((d) => d.division === code);
+  view.innerHTML = `
+    <div class="page-head">
+      <div><div class="kicker">ARCHIVUM › <a href="#/divisions">Divisions</a> › ${esc(v.code)}</div><h1>${esc(v.name)}</h1></div>
+      <div class="muted" style="font-size:12.5px">Responsable : ${esc(v.chief || '—')}</div>
+    </div>
+    <p class="lead">${esc(DIV_INFO[v.code] || '')}</p>
+    ${docTable(list, { empty: 'Aucun dossier de cette division n\'est consultable.' })}`;
+  bindRows(view);
+}
+
+// ---------- Vue : recherche (registre complet) ----------
 function renderIndex() {
-  setNav('archives');
+  setNav('');
   setClassBanners(profile.clearance);
   const cats = [...new Set(state.docs.map((d) => d.category).filter(Boolean))].sort();
   const allTags = [...new Set(state.docs.flatMap((d) => d.tags || []))].sort();
   view.innerHTML = `
     <div class="page-head">
-      <div><div class="kicker">ARCHIVUM › Archives</div><h1>Registre des dossiers</h1></div>
+      <div><div class="kicker">ARCHIVUM › Recherche</div><h1>Recherche dans les archives</h1></div>
       <div class="muted" style="font-size:12.5px">Votre habilitation : ${levelBadge(profile.clearance)}</div>
     </div>
     <div class="filters">
@@ -157,12 +272,7 @@ function renderIndex() {
       <label class="check" style="margin:0"><input type="checkbox" id="onlyOpen" ${state.onlyOpen ? 'checked' : ''}> Accessibles uniquement</label>
     </div>
     <p class="results-count" id="count"></p>
-    <div style="border:1px solid var(--line2)">
-      <table class="doc-table">
-        <thead><tr><th>Référence</th><th>Objet</th><th class="hide-m">Catégorie</th><th>Classification</th><th class="hide-m">Date</th><th class="hide-m">Accès</th></tr></thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>`;
+    ${docTable([])}`;
   const drawRows = () => {
     const q = state.q.toLowerCase();
     const list = state.docs.filter((d) =>
@@ -171,21 +281,7 @@ function renderIndex() {
       (!state.cat || d.category === state.cat) &&
       (!state.div || d.division === state.div) &&
       (!state.onlyOpen || canRead(d)));
-    $('#rows').innerHTML = list.length ? list.map((d) => {
-      const ok = canRead(d);
-      const rec = !ok && state.recovered?.has(d.id);
-      const status = ok
-        ? (state.unlocks.has(d.id) ? '<span class="tag gold">Dérogation</span>' : '<span class="tag green">Autorisé</span>')
-        : rec ? `<span class="tag gold">Corrompu · ${100 - state.recovered.get(d.id)} %</span>`
-        : (d.locked ? '<span class="tag red">Code requis</span>' : '<span class="tag red">Refusé</span>');
-      return `<tr class="doc ${ok || rec ? '' : 'denied'} ${seen.has(d.id) ? '' : 'new'}" data-id="${d.id}">
-        <td class="code">${esc(d.code || '—')}</td>
-        <td class="title">${esc(d.title)}${d.division ? `<div class="dim" style="font-size:11.5px;font-weight:400">${esc(divisionName(d.division))}</div>` : ''}${(d.tags || []).length ? `<div>${tagChips(d.tags, true)}</div>` : ''}</td>
-        <td class="hide-m muted">${esc(d.category || '')}</td>
-        <td>${levelBadge(d.clearance)}</td>
-        <td class="hide-m muted mono" style="font-size:12px">${fmtDate(docDate(d))}</td>
-        <td class="hide-m">${status}</td></tr>`;
-    }).join('') : '<tr><td colspan="6" class="empty">Aucun enregistrement ne correspond à la recherche.</td></tr>';
+    view.querySelector('.rows').innerHTML = docRows(list, { empty: 'Aucun enregistrement ne correspond à la recherche.' });
     $('#count').textContent = `${list.length} enregistrement(s) sur ${state.docs.length}`;
   };
   drawRows();
@@ -194,21 +290,43 @@ function renderIndex() {
   $('#div').onchange = (e) => { state.div = e.target.value; drawRows(); };
   $('#onlyOpen').onchange = (e) => { state.onlyOpen = e.target.checked; drawRows(); };
   $('#tag').onchange = (e) => { state.tag = e.target.value; drawRows(); };
-  $('#rows').onclick = (e) => {
+  view.querySelector('.rows').addEventListener('click', (e) => {
     const chip = e.target.closest('.tagchip');
-    if (chip) { state.tag = chip.dataset.tag; $('#tag').value = state.tag; return drawRows(); }
-    const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/doc/${tr.dataset.id}`;
-  };
+    if (chip) { state.tag = chip.dataset.tag; $('#tag').value = state.tag; drawRows(); }
+  });
+  bindRows(view.querySelector('.rows'));
+}
+
+// ---------- Rattachements affichés sous un dossier ----------
+function linksBlock(doc) {
+  const parents = state.docs.filter((d) => (doc.related || []).includes(d.id));
+  const reports = linkedTo(doc.id);
+  if (!parents.length && !reports.length) return null;
+  const el = h(`<div class="links-block">
+    ${parents.length ? `<div class="panel"><h3>Rattaché à</h3>${docTable(parents, { links: true })}</div>` : ''}
+    ${reports.length || isFiche(doc.category) ? `<div class="panel"><h3>Rapports liés</h3>${docTable(reports, { empty: 'Aucun rapport consultable n\'est rattaché à cette fiche.' })}</div>` : ''}
+  </div>`);
+  bindRows(el);
+  return el;
+}
+function crumb(doc) {
+  const sec = sectionOf(doc);
+  return `<div class="breadcrumb" style="margin:0">ARCHIVUM › <a href="${sec.href}">${esc(sec.label)}</a> › ${esc(doc.code || '')}</div><a class="btn sm ghost" href="${sec.href}">← Retour</a>`;
+}
+function navFor(doc) {
+  if (ficheKind(doc.category)) return 'aberrations';
+  if (isGroup(doc.category)) return 'groupes';
+  return 'divisions';
 }
 
 // ---------- Vue : dossier ----------
 async function renderDoc(id) {
-  setNav('archives');
   setClassBanners(profile.clearance);
   view.innerHTML = '<div class="empty cursor">Récupération du dossier </div>';
   const { data: doc } = await sb.from('documents').select('*').eq('id', id).maybeSingle();
-  if (!doc) { view.innerHTML = '<div class="denied-box"><div class="big">Enregistrement introuvable</div><p>Ce dossier n\'existe pas ou a été retiré des archives.</p><a class="btn" href="#/archives">Retour au registre</a></div>'; return; }
+  if (!doc) { view.innerHTML = '<div class="denied-box"><div class="big">Enregistrement introuvable</div><p>Ce dossier n\'existe pas ou a été retiré des archives.</p><a class="btn" href="#/divisions">Retour aux archives</a></div>'; return; }
   markSeen(doc.id);
+  setNav(navFor(doc));
   const { data: content } = await sb.from('document_contents').select('*').eq('document_id', id).maybeSingle();
 
   if (!content && state.recovered?.has(id)) {
@@ -217,8 +335,9 @@ async function renderDoc(id) {
     if (rec) {
       view.innerHTML = '';
       setClassBanners(doc.clearance);
-      const wrap = h(`<div class="doc-wrap"><div class="doc-back"><div class="breadcrumb" style="margin:0">ARCHIVUM › <a href="#/archives">Archives</a> › ${esc(doc.code || '')}</div><a class="btn sm ghost" href="#/archives">← Registre</a></div></div>`);
+      const wrap = h(`<div class="doc-wrap"><div class="doc-back">${crumb(doc)}</div></div>`);
       wrap.append(buildSheet(doc, { summary: rec.summary, body: rec.body }, { viewer: profile, attachments: [], recovered: rec.integrity }));
+      const lb = linksBlock(doc); if (lb) wrap.append(lb);
       view.append(wrap);
       window.scrollTo(0, 0);
       return;
@@ -228,7 +347,7 @@ async function renderDoc(id) {
   if (!content) {
     const lv = level(doc.clearance);
     view.innerHTML = `
-      <div class="breadcrumb">ARCHIVUM › <a href="#/archives">Archives</a> › ${esc(doc.code || '')}</div>
+      <div class="doc-back">${crumb(doc)}</div>
       <div class="denied-box">
         <div class="big">ACCÈS REFUSÉ</div><p class="mono" style="font-size:12px;color:var(--ink3)">ERREUR FRA-403 · ${doc.locked ? 'CODE D\'ACCÈS REQUIS' : 'HABILITATION INSUFFISANTE'}</p>
         <p class="mono">${esc(doc.code || '')} — ${esc(doc.title)}</p>
@@ -238,6 +357,7 @@ async function renderDoc(id) {
         ${doc.locked ? `<form id="unlockForm"><input class="input mono" name="code" placeholder="CODE D'ACCÈS" autocomplete="off" required><button class="btn primary">Valider</button></form>` : ''}
         <p class="dim mono" style="font-size:11px;margin-top:22px">CETTE TENTATIVE D'ACCÈS A ÉTÉ CONSIGNÉE.</p>
       </div>`;
+    { const lb = linksBlock(doc); if (lb) view.append(lb); }
     $('#unlockForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const code = new FormData(e.target).get('code');
@@ -253,8 +373,9 @@ async function renderDoc(id) {
   const derog = state.unlocks.has(id) && !(profile.clearance >= doc.clearance && !doc.locked);
   view.innerHTML = '';
   setClassBanners(doc.clearance);
-  const wrap = h(`<div class="doc-wrap"><div class="doc-back"><div class="breadcrumb" style="margin:0">ARCHIVUM › <a href="#/archives">Archives</a> › ${esc(doc.code || '')}</div><a class="btn sm ghost" href="#/archives">← Registre</a></div></div>`);
+  const wrap = h(`<div class="doc-wrap"><div class="doc-back">${crumb(doc)}</div></div>`);
   wrap.append(buildSheet(doc, content, { viewer: profile, attachments: atts || [], derog }));
+  const lb = linksBlock(doc); if (lb) wrap.append(lb);
   view.append(wrap);
   window.scrollTo(0, 0);
 }
@@ -406,6 +527,10 @@ async function route() {
   const m = hash.match(/^#\/doc\/([0-9a-f-]+)/i);
   if (m) return renderDoc(m[1]);
   if (hash.startsWith('#/archives')) return renderIndex();
+  const ab = hash.match(/^#\/aberrations(?:\/(\w+))?/); if (ab) return renderAberrations(ab[1]);
+  if (hash.startsWith('#/groupes')) return renderGroups();
+  const dv = hash.match(/^#\/division\/(\w+)/); if (dv) return renderDivision(dv[1]);
+  if (hash.startsWith('#/divisions')) return renderDivisions();
   if (hash.startsWith('#/messages')) return renderMessages();
   if (hash.startsWith('#/carte')) return renderMap();
   if (hash.startsWith('#/profil')) return renderProfile();
@@ -422,6 +547,7 @@ const rerenderLists = () => {
   const hash = location.hash || '#/';
   if (hash === '#/' || hash === '#') renderHome();
   else if (hash.startsWith('#/archives')) renderIndex();
+  else if (/^#\/(aberrations|groupes|division)/.test(hash)) route();
   else if (hash.startsWith('#/messages')) renderMessages();
 };
 
