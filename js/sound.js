@@ -1,4 +1,4 @@
-// Sons du site : enregistrements (assets/sfx) avec, à défaut, des sons générés par le navigateur
+// Sons générés par le navigateur (aucun fichier nécessaire)
 let ctx = null;
 let enabled = localStorage.getItem('fra-audio') !== 'off';
 
@@ -8,7 +8,6 @@ export function unlockAudio() {
   try {
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
     if (ctx.state === 'suspended') ctx.resume();
-    loadSamples();
   } catch { /* pas d'audio */ }
 }
 
@@ -83,33 +82,8 @@ function noise({ dur = 0.02, vol = 0.1, at = 0, type = 'bandpass', freq = 3000, 
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 
-// ---------------------------------------------------------------------
-//  Échantillons (terminal : clavier mécanique, bip interne, écran cathodique…)
-// ---------------------------------------------------------------------
-const SAMPLE_NAMES = ['key1', 'key2', 'key3', 'key4', 'key5', 'key6', 'key_enter', 'beep', 'error', 'ok', 'incoming'];
-const samples = {};
-let loading = null;
-function loadSamples() {
-  if (loading || !ctx) return loading;
-  loading = Promise.all(SAMPLE_NAMES.map(async (n) => {
-    try {
-      const r = await fetch(`assets/sfx/${n}.mp3`);
-      if (r.ok) samples[n] = await ctx.decodeAudioData(await r.arrayBuffer());
-    } catch { /* on garde le son généré */ }
-  }));
-  return loading;
-}
-const MP3_PAD = 0.026;   // silence ajouté en tête par l'encodeur mp3
-function play(name, { vol = 1, rate = 1, loop = false, fadeIn = 0 } = {}) {
-  if (!audioEnabled() || !samples[name]) return null;
-  const src = ctx.createBufferSource(); src.buffer = samples[name]; src.playbackRate.value = rate;
-  const g = ctx.createGain();
-  if (fadeIn) { g.gain.setValueAtTime(0, ctx.currentTime); g.gain.linearRampToValueAtTime(vol, ctx.currentTime + fadeIn); } else g.gain.value = vol;
-  if (loop) { src.loop = true; src.loopStart = MP3_PAD; src.loopEnd = src.buffer.duration - 0.03; }
-  src.connect(g).connect(ctx.destination);
-  src.start(0, MP3_PAD);
-  return { src, g };
-}
+// Pas de fichiers audio : tous les sons sont générés par le navigateur.
+const play = () => null;
 
 export const sfx = {
   // relais / balayage d'écran : à peine audible
