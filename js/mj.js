@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { sb, requireProfile, logout, $, $$, h, esc, level, levelBadge, fmtDate, fmtSize, toast, kindFromMime, toEmail, signedUrl, setClassBanners, divisionName, parseTags, tagChips, docDate } from './core.js';
+import { sb, requireProfile, logout, $, $$, h, esc, level, levelBadge, fmtDate, fmtSize, toast, kindFromMime, toEmail, signedUrl, setClassBanners, divisionName, parseTags, tagChips, docDate, DOSSIER_SECTIONS } from './core.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, LEVELS, CATEGORIES as BASE_CATEGORIES, DIVISIONS, AFFILIATIONS, MAX_AGENTS } from './config.js';
 import { EXTRA_CATEGORIES, FICHE_KINDS, GROUP_CATS, DIVISION_CATS, isFiche } from './core.js';
 const CATEGORIES = [...new Set([...BASE_CATEGORIES, ...EXTRA_CATEGORIES])];
@@ -1076,6 +1076,36 @@ const signupClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'fra-signup-tmp' },
 });
 
+/** Fiche personnelle d'un agent : état civil et parcours, chaque ligne avec un niveau minimum de lecture */
+async function editAgentFile(a) {
+  const { data: row, error } = await sb.from('agent_dossiers').select('data').eq('user_id', a.id).maybeSingle();
+  if (error) { toast("Fiches personnelles non installées : exécute supabase/dossier_install.sql dans Supabase (voir README).", 'error', 9000); return; }
+  const data = row?.data || {};
+  const lvlSel = (k) => `<select class="input file-lvl-sel" data-lvl="${k}" title="Habilitation minimum pour lire cette ligne">${LEVELS.map((l, i) => `<option value="${i}" ${(data[k]?.lvl || 0) === i ? 'selected' : ''}>N${i}</option>`).join('')}</select>`;
+  const bg = modal(`
+    <h3 class="file-ed-title">FICHE PERSONNELLE — ${esc(a.display_name.toUpperCase())}</h3>
+    <form id="fileForm">
+      ${DOSSIER_SECTIONS.map((sec) => `<div class="file-ed-sec"><h4>${esc(sec.title)}</h4>
+        ${sec.fields.map(([k, label, long]) => `<label class="file-ed-row"><span>${esc(label)}</span>
+          ${long ? `<textarea class="input" rows="2" data-k="${k}">${esc(data[k]?.v || '')}</textarea>` : `<input class="input" data-k="${k}" value="${esc(data[k]?.v || '')}">`}
+          ${lvlSel(k)}</label>`).join('')}</div>`).join('')}
+      <p class="help">Le niveau à droite de chaque ligne est l'habilitation minimum pour la lire. En dessous, l'agent voit la ligne caviardée (le texte ne lui est jamais envoyé). Une ligne vide n'apparaît pas.</p>
+      <div class="file-ed-actions"><button type="button" class="btn" data-cancel>Annuler</button><button class="btn primary">Enregistrer</button></div>
+    </form>`);
+  bg.querySelector('.modal').classList.add('modal-wide');
+  bg.querySelector('[data-cancel]').onclick = () => bg.remove();
+  bg.querySelector('#fileForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const out = {};
+    bg.querySelectorAll('[data-k]').forEach((el) => {
+      const v = el.value.trim(); if (!v) return;
+      out[el.dataset.k] = { v, lvl: +bg.querySelector(`[data-lvl="${el.dataset.k}"]`).value };
+    });
+    await q(sb.from('agent_dossiers').upsert({ user_id: a.id, data: out, updated_at: new Date().toISOString() }), 'Fiche enregistrée.');
+    bg.remove();
+  };
+}
+
 async function renderAgents() {
   setNav('agents');
   await loadAgents();
@@ -1096,7 +1126,7 @@ async function renderAgents() {
         <td><input class="input" data-f="affiliation" list="affils" value="${esc(a.affiliation || '')}" style="min-width:160px"></td>
         <td>${a.role === 'gm' ? '<span class="tag gold">MJ</span>' : '<span class="tag">Agent</span>'}</td>
         <td><input type="checkbox" data-f="active" ${a.active ? 'checked' : ''} ${a.id === profile.id ? 'disabled' : ''} style="accent-color:var(--gold);width:16px;height:16px"></td>
-        <td class="actions"><button class="btn sm" data-pw>Mot de passe</button>${a.id === profile.id ? '' : '<button class="btn sm danger" data-del>Supprimer</button>'}</td>
+        <td class="actions"><button class="btn sm" data-file>Fiche</button><button class="btn sm" data-pw>Mot de passe</button>${a.id === profile.id ? '' : '<button class="btn sm danger" data-del>Supprimer</button>'}</td>
       </tr>`).join('')}</tbody></table>
       <input type="file" id="photoInput" accept="image/*" hidden>
       <datalist id="affils">${AFFILIATIONS.map((x) => `<option>${esc(x)}</option>`).join('')}</datalist>
@@ -1152,6 +1182,7 @@ async function renderAgents() {
     const tr = e.target.closest('tr'); if (!tr) return;
     const a = state.agents.find((x) => x.id === tr.dataset.id);
     if (e.target.closest('img[data-photo]')) { photoTarget = a; $('#photoInput').click(); return; }
+    if (e.target.closest('[data-file]')) { editAgentFile(a); return; }
     if (e.target.closest('[data-pw]')) {
       const pw = prompt(`Nouveau mot de passe pour ${a.display_name} (6 caractères min.) :`);
       if (!pw) return;

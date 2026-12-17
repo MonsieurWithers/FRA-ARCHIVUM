@@ -1,5 +1,5 @@
 import { sb, requireProfile, logout, $, $$, h, esc, level, levelBadge, fmtDate, toast, setClassBanners, divisionName, docDate, tagChips, signedUrl,
-  FICHE_KINDS, ficheKind, isGroup, isFiche, isDivisionFile, sectionOf, DIV_INFO, DIV_DESC } from './core.js';
+  FICHE_KINDS, ficheKind, isGroup, isFiche, isDivisionFile, sectionOf, DIV_INFO, DIV_DESC, DOSSIER_SECTIONS } from './core.js';
 import { LEVELS, DIVISIONS } from './config.js';
 import { buildSheet } from './sheet.js';
 import { setupPlayerEvents } from './events.js';
@@ -491,6 +491,21 @@ function renderMessages() {
 }
 
 // ---------- Vue : mon dossier ----------
+/** Fiche personnelle : les lignes au-dessus de l'habilitation arrivent vides du serveur et s'affichent caviardées */
+async function loadMyFile() {
+  const { data, error } = await sb.rpc('my_dossier');
+  const box = $('#myFile');
+  if (error || !data || !box) return;
+  const line = (v) => v.redacted
+    ? `<span class="redact file-redact" title="Habilitation insuffisante">${'█'.repeat(Math.max(6, Math.min(48, v.len || 12)))}</span> <span class="file-lvl">ACCÈS N${v.lvl} REQUIS</span>`
+    : esc(v.v).replace(/\n/g, '<br>');
+  box.innerHTML = DOSSIER_SECTIONS.map((sec) => {
+    const rows = sec.fields.filter(([k]) => data[k]);
+    if (!rows.length) return '';
+    return `<div class="panel"><h3>${esc(sec.title)}</h3><dl class="kv">${rows.map(([k, label]) => `<dt>${esc(label)}</dt><dd>${line(data[k])}</dd>`).join('')}</dl></div>`;
+  }).join('');
+}
+
 function renderProfile() {
   setNav('profil');
   setClassBanners(profile.clearance);
@@ -511,6 +526,7 @@ function renderProfile() {
         </dl>
       </div>
     </div>
+    <div id="myFile"></div>
     <div class="panel">
       <h3>Niveaux d'habilitation</h3>
       <dl class="kv">${LEVELS.map((l, i) => `<dt>Niveau ${i}</dt><dd>${levelBadge(i)} ${i <= profile.clearance ? '<span class="dim">— autorisé</span>' : ''}</dd>`).join('')}</dl>
@@ -523,6 +539,7 @@ function renderProfile() {
         <button class="btn">Mettre à jour</button>
       </form>
     </div>`;
+  loadMyFile();
   if (profile.photo_path) {
     signedUrl(profile.photo_path).then((u) => { $('#myPhoto').innerHTML = `<img src="${u}" alt="">`; }).catch(() => {});
   }

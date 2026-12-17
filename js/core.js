@@ -262,3 +262,19 @@ export const DIV_DESC = {
     points: ['Budget et achats', 'Gestion du personnel', 'Archives et registre ARCHIVUM', 'Logistique et bâtiments'],
   },
 };
+
+// ---------------------------------------------------------------------
+//  Fiche personnelle des agents (« Mon dossier »), remplie par le MJ
+//  [clé, libellé, texte long ?]
+// ---------------------------------------------------------------------
+export const DOSSIER_SECTIONS = [
+  { title: 'État civil', fields: [
+    ['naissance', 'Date de naissance'], ['lieu', 'Lieu de naissance'], ['nationalite', 'Nationalité'],
+    ['situation', 'Situation familiale'], ['taille', 'Taille'], ['poids', 'Poids'],
+    ['yeux', 'Yeux'], ['cheveux', 'Cheveux'], ['signes', 'Signes distinctifs', true],
+  ] },
+  { title: 'Parcours', fields: [
+    ['carriere', 'Carrière antérieure', true], ['formation', 'Formation', true], ['specialites', 'Spécialités', true],
+    ['langues', 'Langues parlées'], ['recrutement', "Recrutement par l'Agence", true],
+  ] },
+];
