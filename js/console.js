@@ -8,8 +8,9 @@ import { sb, h, esc } from './core.js';
 import { sfx } from './sound.js';
 import * as CFG from './config.js';
 
-// Mot secret qui ouvre le terminal (modifiable dans config.js : export const CONSOLE_WORD = '...')
-const SECRET = String(CFG.CONSOLE_WORD || 'FRA-NET').toUpperCase().replace(/[^A-Z0-9]/g, '');
+// Code d'accès du terminal : à taper tel quel dans la barre de recherche, puis Entrée.
+// (modifiable dans config.js : export const CONSOLE_CODE = '...')
+const ACCESS_CODE = String(CFG.CONSOLE_CODE || 'f43ZW8Ig').trim();
 
 let me = null;
 let term = null;      // éléments DOM
@@ -245,75 +246,73 @@ export function initConsole(profile) {
   const root = h(`
     <div class="term hidden" role="dialog" aria-label="Terminal FRA-NET">
       <div class="term-bar">
-        <span><b>TERMINAL_${termNo}</b></span>
-        <span>FRA-NET</span>
-        <span>USER: ${esc(profile.username.toUpperCase())}</span>
+        <span class="term-ico" aria-hidden="true"><i>&gt;_</i></span>
+        <span class="term-title">KEEPER Secure Shell — ${esc(profile.username.toLowerCase())}@fra-net:terminal_${termNo}</span>
         <span class="term-status">READY</span>
-        <button type="button" class="term-x" title="Close (F2)">[ X ]</button>
+        <span class="term-ctl">
+          <button type="button" class="term-min" title="Réduire" aria-label="Réduire"><svg viewBox="0 0 10 10"><path d="M0 5.5h10"/></svg></button>
+          <button type="button" class="term-max" title="Agrandir" aria-label="Agrandir"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg></button>
+          <button type="button" class="term-x" title="Fermer" aria-label="Fermer"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
+        </span>
       </div>
-      <div class="term-out"></div>
-      <div class="term-in"><span class="term-prompt">${esc(PROMPT)}</span><span class="term-typed"></span><span class="term-caret"></span><input spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Commande"></div>
-      <div class="term-foot">F2: CLOSE · ↑ ↓: HISTORY · HELP: COMMANDS</div>
+      <div class="term-body">
+        <div class="term-out"></div>
+        <div class="term-in"><span class="term-prompt">${esc(PROMPT)}</span><span class="term-typed"></span><span class="term-caret"></span><input spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Commande"></div>
+      </div>
     </div>`);
   document.body.append(backdrop, root);
   term = { root, backdrop, termNo, out: root.querySelector('.term-out'), input: root.querySelector('input'), status: root.querySelector('.term-status'), typed: root.querySelector('.term-typed') };
   const mirror = () => { term.typed.textContent = term.input.value; };
   term.input.addEventListener('input', mirror);
 
-  // Accès caché : les joueurs doivent découvrir le terminal par eux-mêmes.
-  // Une fois découvert (sur ce navigateur), le bouton TERMINAL et la touche F2 apparaissent.
+  // Accès caché : le code doit être tapé dans la barre de recherche à CHAQUE ouverture.
+  // Rien n'est mémorisé : une fois le terminal fermé, il faut retaper le code.
+  // Le MJ garde un bouton TERMINAL (et la touche F2) sur sa console.
   const isGm = profile.role === 'gm';
-  const foundKey = `fra-term-found-${profile.username}`;
-  let found = isGm;
-  try { found = found || localStorage.getItem(foundKey) === '1'; } catch { /* stockage indisponible */ }
-  const btn = h('<button class="audio-btn term-btn" type="button" title="Terminal (F2)">▮ TERMINAL</button>');
-  const anchor = document.getElementById('audioBtn');
-  anchor?.parentNode.insertBefore(btn, anchor);
-  btn.onclick = () => toggleConsole();
-  btn.classList.toggle('hidden', !found);
-  const discover = () => {
-    if (!found) {
-      found = true;
-      try { localStorage.setItem(foundKey, '1'); } catch { /* stockage indisponible */ }
-      btn.classList.remove('hidden');
-    }
-    toggleConsole(true);
-  };
-  // 1) le mot secret tapé dans une barre de recherche puis Entrée
+  if (isGm) {
+    const btn = h('<button class="audio-btn term-btn" type="button" title="Terminal (F2)">▮ TERMINAL</button>');
+    const anchor = document.getElementById('audioBtn');
+    anchor?.parentNode.insertBefore(btn, anchor);
+    btn.onclick = () => toggleConsole();
+  }
   window.addEventListener('keydown', (e) => {
     const t = e.target;
-    if (e.key !== 'Enter' || !t || t.tagName !== 'INPUT' || t === term.input) return;
-    if (String(t.value).toUpperCase().replace(/[^A-Z0-9]/g, '') !== SECRET) return;
+    if (e.key !== 'Enter' || !t || t.tagName !== 'INPUT' || !t.classList.contains('sb-search')) return;
+    if (String(t.value).trim() !== ACCESS_CODE) return;
     e.preventDefault(); e.stopImmediatePropagation();
     t.value = ''; t.blur();
-    discover();
+    toggleConsole(true);
   }, true);
-  // 2) le mot secret tapé au clavier n'importe où sur la page (hors champ de saisie)
-  let buf = '';
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'F2') { if (found) { e.preventDefault(); toggleConsole(); } return; }
-    if (e.key === 'Escape' && !root.classList.contains('hidden') && document.activeElement === term.input) { toggleConsole(false); return; }
-    const tag = e.target?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable || e.key.length !== 1) return;
-    buf = (buf + e.key.toUpperCase()).replace(/[^A-Z0-9]/g, '').slice(-SECRET.length);
-    if (buf === SECRET) { buf = ''; discover(); }
+    if (e.key === 'F2' && isGm) { e.preventDefault(); toggleConsole(); return; }
+    if (e.key === 'Escape' && !root.classList.contains('hidden')) { e.preventDefault(); toggleConsole(false); }
   });
-  // 3) trois clics rapides sur le sceau de l'Agence
-  const seal = document.querySelector('.sysbar img, header img');
-  if (seal) {
-    let clicks = [];
-    seal.addEventListener('click', (e) => {
-      const now = Date.now();
-      clicks = clicks.filter((x) => now - x < 900).concat(now);
-      if (clicks.length >= 3) { clicks = []; e.preventDefault(); discover(); }
-    });
-  }
   root.querySelector('.term-x').onclick = () => toggleConsole(false);
-  backdrop.onclick = () => toggleConsole(false);
-  root.addEventListener('mousedown', (e) => { if (!e.target.closest('button') && window.getSelection().isCollapsed) setTimeout(() => term.input.focus(), 0); });
+  root.querySelector('.term-min').onclick = () => toggleConsole(false);
+  const maxi = () => { root.classList.toggle('maxed'); if (root.classList.contains('maxed')) root.style.transform = ''; else root.style.transform = root.dataset.pos || ''; };
+  root.querySelector('.term-max').onclick = maxi;
+  // déplacer la fenêtre par sa barre de titre (double-clic : agrandir)
+  const bar = root.querySelector('.term-bar');
+  bar.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) maxi(); });
+  let drag = null, dx = 0, dy = 0;
+  bar.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button') || root.classList.contains('maxed') || e.button !== 0) return;
+    drag = { x: e.clientX - dx, y: e.clientY - dy }; bar.setPointerCapture(e.pointerId); root.classList.add('dragging');
+  });
+  bar.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    dx = e.clientX - drag.x; dy = e.clientY - drag.y;
+    const lim = (v, m) => Math.max(-m, Math.min(m, v));
+    dx = lim(dx, window.innerWidth / 2); dy = lim(dy, window.innerHeight / 2 - 20);
+    root.dataset.pos = root.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  });
+  const endDrag = () => { drag = null; root.classList.remove('dragging'); };
+  bar.addEventListener('pointerup', endDrag); bar.addEventListener('pointercancel', endDrag);
+  root.addEventListener('mousedown', (e) => { if (!e.target.closest('button, .term-bar') && window.getSelection().isCollapsed) setTimeout(() => term.input.focus(), 0); });
 
   term.input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
+      sfx.keyEnter();
       const cmd = term.input.value;
       term.input.value = '';
       if (cmd.trim()) { history.push(cmd); histPos = history.length; }
@@ -321,32 +320,69 @@ export function initConsole(profile) {
       run(cmd);
     } else if (e.key === 'ArrowUp') { if (histPos > 0) { histPos--; term.input.value = history[histPos]; } e.preventDefault(); }
     else if (e.key === 'ArrowDown') { if (histPos < history.length) { histPos++; term.input.value = history[histPos] || ''; } e.preventDefault(); }
-    else if (e.key.length === 1) sfx.key();
+    else if (e.key.length === 1 || e.key === 'Backspace') sfx.key();
     setTimeout(mirror, 0);
   });
 
-  const logo = document.createElement('div');
-  logo.className = 'term-logo keeper-eye';
-  logo.innerHTML = `<div class="eye">${eyeSvg()}</div>
-    <div class="info"><b>KEEPER</b><br><span class="acr">KNOWLEDGE ENGINE FOR ENTITY PROFILING, EVALUATION &amp; RECOGNITION</span><br>SUPERVISORY INTELLIGENCE · FRA-NET<br><br><span class="mon">ALL COMMUNICATIONS MONITORED</span><br>TERMINAL_${termNo} · USER: ${esc(profile.username.toUpperCase())}</div>`;
-  term.out.append(logo);
-
-  print('');
-  print('FRA-NET session supervised by KEEPER — automated compliance monitoring.', 'dim');
-  print('Type HELP for a list of commands. Type KEEPER for system information.', 'dim');
-  print('');
-  drawLock();
   setInterval(() => { setStatus(); if (isLocked() !== term.root.classList.contains('locked')) drawLock(); }, 500);
+}
+
+/** Démarrage du terminal à chaque ouverture : autotest, liaison, puis écran KEEPER */
+let bootId = 0;
+function boot() {
+  const id = ++bootId;
+  const user = me.username.toUpperCase();
+  term.out.innerHTML = '';
+  term.root.classList.add('booting');
+  printChain = printChain.then(() => sleep(650));
+  printSlow([
+    ['KEEPER Secure Shell [Version 4.12.0731]', ''],
+    ['(c) Federal Research Agency. All rights reserved.', ''],
+    ['', ''],
+    [`Connecting to fra-net.int:22 from terminal_${term.termNo}...`, 'dim'],
+    ['Negotiating encryption (AES-256)... done.', 'dim'],
+    [`Authenticating ${me.username.toLowerCase()}... OK`, 'dim'],
+    ['Supervision: KEEPER active.', 'dim'],
+  ], 110);
+  printChain = printChain.then(async () => {
+    await sleep(500);
+    if (id !== bootId) return;
+    term.out.innerHTML = '';
+    term.root.classList.remove('booting');
+    const logo = document.createElement('div');
+    logo.className = 'term-logo keeper-eye';
+    logo.innerHTML = `<div class="eye">${eyeSvg()}</div>
+      <div class="info"><b>KEEPER</b><br><span class="acr">KNOWLEDGE ENGINE FOR ENTITY PROFILING, EVALUATION &amp; RECOGNITION</span><br>SUPERVISORY INTELLIGENCE · FRA-NET<br><br><span class="mon">ALL COMMUNICATIONS MONITORED</span><br>TERMINAL_${term.termNo} · USER: ${esc(user)}</div>`;
+    term.out.append(logo);
+    print('');
+    print('FRA-NET session supervised by KEEPER — automated compliance monitoring.', 'dim');
+    print('Type HELP for a list of commands. Type KEEPER for system information.', 'dim');
+    print('');
+    if (remote) print(`Remote session \\\\${remote.ip} still open. Type EXIT to close it.`, 'warn');
+    drawLock();
+    if (!term.root.classList.contains('hidden')) term.input.focus();
+  });
 }
 
 export function toggleConsole(force) {
   if (!term) return;
-  const show = force ?? term.root.classList.contains('hidden');
-  term.root.classList.toggle('hidden', !show);
-  term.backdrop.classList.toggle('hidden', !show);
-  if (show) { term.root.classList.remove('opening'); void term.root.offsetWidth; term.root.classList.add('opening'); sfx.beep(); }
+  const visible = !term.root.classList.contains('hidden') && !term.root.classList.contains('closing');
+  const show = force ?? !visible;
+  if (show === visible) return;
   document.querySelector('.term-btn')?.classList.toggle('on', show);
-  if (show) setTimeout(() => term.input.focus(), 30);
+  if (show) {
+    term.root.classList.remove('hidden', 'closing'); term.backdrop.classList.remove('hidden');
+    term.root.classList.remove('opening'); void term.root.offsetWidth; term.root.classList.add('opening');
+    boot();
+    setTimeout(() => term.input.focus(), 30);
+  } else {
+    bootId++;
+    term.root.classList.add('closing');
+    setTimeout(() => {
+      term.root.classList.add('hidden'); term.root.classList.remove('closing', 'opening', 'booting');
+      term.backdrop.classList.add('hidden');
+    }, 160);
+  }
 }
 
 /** Appelé quand le profil change (verrouillage levé ou posé par le MJ) */
