@@ -901,3 +901,17 @@ body.logon { background: #0a0a0b; }
   .term-status { display: none; }
 }
 
+
+
+/* Fiche personnelle (Mon dossier) */
+.file-redact { font-size: 13px; letter-spacing: -.12em; color: #000; background: #000; box-shadow: 0 0 0 1px #4a4a4a; }
+.file-lvl { font: 11px var(--mono); color: var(--muted, #888); letter-spacing: .08em; }
+.modal.modal-wide { max-width: 760px; max-height: calc(100vh - 40px); overflow-y: auto; }
+.file-ed-title { font-family: var(--mono); letter-spacing: .2em; font-size: 12px; margin: 0 0 14px; }
+.file-ed-sec { margin-bottom: 16px; }
+.file-ed-sec h4 { font: 600 11px var(--mono); letter-spacing: .2em; text-transform: uppercase; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line2, #333); }
+.file-ed-row { display: grid; grid-template-columns: 170px 1fr 70px; gap: 10px; align-items: start; margin-bottom: 6px; }
+.file-ed-row > span { font-size: 13px; padding-top: 8px; }
+.file-ed-row textarea { resize: vertical; min-height: 38px; font-family: inherit; font-size: 14px; }
+.file-ed-actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 700px) { .file-ed-row { grid-template-columns: 1fr 70px; } .file-ed-row > span { grid-column: 1 / -1; padding: 0; } }
